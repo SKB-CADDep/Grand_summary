@@ -268,6 +268,27 @@ class ReportHeader(QHeaderView):
         painter.drawText(mark, Qt.AlignmentFlag.AlignCenter, "+" if included else "−")
         painter.restore()
 
+    def _column_mark_rect(self, section_rect: QRect) -> QRect:
+        band = self._toggle_band(section_rect)
+        return QRect(band.center().x() - 11, band.center().y() - 11, 22, 22)
+
+    def _group_band(self, group: dict) -> QRect | None:
+        start = 3 + group["start"]
+        end = start + len(group["keys"]) - 1
+        if end >= self.count() or start < 0:
+            return None
+        left = self.sectionViewportPosition(start)
+        right = self.sectionViewportPosition(end) + self.sectionSize(end)
+        return QRect(left, 0, max(0, right - left), self.height() // 3)
+
+    def _group_mark_rect(self, group: dict) -> QRect | None:
+        if group.get("kind") != "stage":
+            return None
+        top = self._group_band(group)
+        if top is None:
+            return None
+        return QRect(top.left() + 4, top.center().y() - 11, 22, 22)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
         groups = column_groups((self._page._catalog or {}).get("columns") or [])
@@ -278,29 +299,28 @@ class ReportHeader(QHeaderView):
         font.setBold(True)
         font.setPointSize(10)
         painter.setFont(font)
-        band_height = self.height() // 3
         for group in groups:
-            start = 3 + group["start"]
-            end = start + len(group["keys"]) - 1
-            if end >= self.count():
+            top = self._group_band(group)
+            if top is None:
                 continue
-            left = self.sectionViewportPosition(start)
-            right = self.sectionViewportPosition(end) + self.sectionSize(end)
-            top = QRect(left, 0, max(0, right - left), band_height)
             painter.fillRect(top, QColor(HEADER_BG))
             painter.setPen(HEADER_LINE)
             painter.drawRect(top.adjusted(0, 0, -1, -1))
-            state = inclusion_state(group["keys"], self._page._included_cols)
-            mark = QRect(top.left() + 4, top.center().y() - 11, 22, 22)
-            self._paint_mark(painter, mark, state)
-            painter.setPen(HEADER_TEXT)
-            painter.drawText(top.adjusted(30, 0, -4, 0), Qt.AlignmentFlag.AlignCenter, group["title"])
+            mark = self._group_mark_rect(group)
+            if mark is not None:
+                state = inclusion_state(group["keys"], self._page._included_cols)
+                self._paint_mark(painter, mark, state)
+                painter.setPen(HEADER_TEXT)
+                painter.drawText(top.adjusted(30, 0, -4, 0), Qt.AlignmentFlag.AlignCenter, group["title"])
+            else:
+                painter.setPen(HEADER_TEXT)
+                painter.drawText(top, Qt.AlignmentFlag.AlignCenter, group["title"])
 
     def _rows_state(self) -> str:
         keys = [
             item.get("key") or ""
             for item in (self._page._catalog or {}).get("parameters") or []
-            if item.get("row_kind") != "section" and item.get("key")
+            if item.get("row_kind") == "editable" and item.get("key")
         ]
         return inclusion_state(keys, self._page._included_params)
 
@@ -315,17 +335,24 @@ class ReportHeader(QHeaderView):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         pos = event.position().toPoint()
         index = self.logicalIndexAt(pos)
-        if index == 0 and pos.y() < self.height() // 3:
-            self.table_toggle_requested.emit()
+        if index == 0:
+            band_height = self.height() // 3
+            mark = QRect(self.sectionViewportPosition(0) + self.sectionSize(0) // 2 - 11, max(2, band_height // 2 - 11), 22, 22)
+            if mark.contains(pos):
+                self.table_toggle_requested.emit()
             return
+        for group in column_groups((self._page._catalog or {}).get("columns") or []):
+            mark = self._group_mark_rect(group)
+            if mark is not None and mark.contains(pos):
+                self.column_group_toggle_requested.emit(3 + group["start"])
+                return
+            top = self._group_band(group)
+            if top is not None and top.contains(pos):
+                return
         if index >= 3:
             section_x = self.sectionViewportPosition(index)
             rect = QRect(section_x, 0, self.sectionSize(index), self.height())
-            third = rect.height() // 3
-            if pos.y() < third:
-                self.column_group_toggle_requested.emit(index)
-                return
-            if self._toggle_band(rect).contains(QPoint(pos.x(), pos.y())):
+            if self._column_mark_rect(rect).contains(pos):
                 self.column_toggle_requested.emit(index)
                 return
         super().mousePressEvent(event)
@@ -498,7 +525,7 @@ class ReportPage(QWidget):
 
     def _apply_type_selection(self) -> None:
         catalog = self._catalog or {}
-        parameters = [item for item in catalog.get("parameters") or [] if item.get("row_kind") != "section" and item.get("key")]
+        parameters = [item for item in catalog.get("parameters") or [] if item.get("row_kind") == "editable" and item.get("key")]
         columns = [item for item in catalog.get("columns") or [] if item.get("key")]
         kind = self.current_type()
         if kind == "full":
@@ -546,7 +573,7 @@ class ReportPage(QWidget):
             self.table.setColumnCount(0)
             return
         columns = catalog.get("columns") or []
-        parameters = catalog.get("parameters") or []
+        parameters = [item for item in catalog.get("parameters") or [] if item.get("row_kind") != "stage_mark"]
         self._section_descendants = section_descendants(parameters)
         self.table.setColumnCount(3 + len(columns))
         self.table.setHorizontalHeaderLabels([" ", "Наименование параметра", "Ед. изм."] + [col.get("label") or "" for col in columns])
@@ -645,7 +672,7 @@ class ReportPage(QWidget):
         return [
             item["key"]
             for item in (self._catalog or {}).get("parameters") or []
-            if item.get("row_kind") != "section" and item.get("key")
+            if item.get("row_kind") == "editable" and item.get("key")
         ]
 
     def _toggle_table(self) -> None:
@@ -676,6 +703,8 @@ class ReportPage(QWidget):
         columns = (self._catalog or {}).get("columns") or []
         index = logical_index - 3
         for group in column_groups(columns):
+            if group.get("kind") != "stage":
+                continue
             if group["start"] <= index < group["start"] + len(group["keys"]):
                 self._toggle_keys([key for key in group["keys"] if key], self._included_cols)
                 self._rebuild()
@@ -706,7 +735,8 @@ class ReportPage(QWidget):
         return [
             item
             for item in parameters
-            if item.get("key") in self._included_params
+            if item.get("row_kind") == "stage_mark"
+            or item.get("key") in self._included_params
             or (item.get("row_kind") == "section" and item.get("key") in visible_sections)
         ]
 

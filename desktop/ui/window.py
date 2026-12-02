@@ -90,6 +90,7 @@ APP_TOUR = [
         "lead": "Эта вкладка открывает таблицу исходных данных выбранного объекта.",
         "points": [
             "Строки — параметры: высоты, углы, площади и остальные величины.",
+            "Под шапкой строка «Структурные обозначения ступеней»: в ячейке ступени собирается обозначение из основы, префикса, номера цилиндра и стороны.",
             "Колонки — ступени и камеры КУ.",
             "Жёлтая ячейка ещё не сохранена, зелёная уже записана с комментарием.",
         ],
@@ -175,7 +176,8 @@ TABLE_TOUR = [
         "lead": "Панель справа записывает значение и хранит историю выбранной ячейки.",
         "points": [
             "«Сохранить значение» требует комментарий: без него число останется жёлтым черновиком.",
-            "В поле ссылки можно указать чертёж. Ссылка попадёт в Word, комментарий — нет.",
+            "Значение ячейки можно править в таблице или в поле на панели истории.",
+            "Ссылку на документ добавляют правым кликом по ячейке. Ссылка попадёт в Word, комментарий — нет.",
             "«Отменить черновик» возвращает последнее сохранённое значение.",
             "Ниже видно, кто, когда и с каким комментарием менял ячейку.",
             "Правый клик по панели истории скрывает её или переносит вниз либо вправо.",
@@ -348,14 +350,15 @@ class MainWindow(QMainWindow):
         self.report_page.note_add_requested.connect(self._add_report_note)
         self.report_page.note_delete_requested.connect(self._delete_report_note)
 
-    def _set_busy(self, busy: bool) -> None:
+    def _set_busy(self, busy: bool, *, refresh: bool = True) -> None:
         was = self.busy
         self.busy = busy
         if busy and not was:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         elif not busy and was:
             QApplication.restoreOverrideCursor()
-        self._refresh_pages()
+        if refresh:
+            self._refresh_pages()
 
     def _info(self, text: str) -> None:
         self.message_label.setText(text)
@@ -399,7 +402,8 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
         self.object_page.set_objects(self.objects, self.selected_id)
         self.object_page.set_busy(self.busy, self.can_write, has_book)
-        self.triangle_page.set_data(self.triangles, self.sheets, self.can_write, self.busy)
+        if self.tab == "triangles":
+            self.triangle_page.set_data(self.triangles, self.sheets, self.can_write, self.busy)
         object_name = next((item.get("name") or "" for item in self.objects if item.get("id") == self.selected_id), "")
         self.table_page.set_history_layout(self.history_position, self.history_panel_open, self.history_sizes)
         self.table_page.set_data(
@@ -412,7 +416,7 @@ class MainWindow(QMainWindow):
             busy=self.busy,
         )
         self.report_page.set_sheets(self.sheets, (self.workbook or {}).get("id"))
-        if self.workbook and self.catalog:
+        if self.tab == "report" and self.workbook and self.catalog:
             self.report_page.set_table_data(
                 self.catalog,
                 self.workbook.get("cells") or [],
@@ -493,14 +497,28 @@ class MainWindow(QMainWindow):
         if self.unsaved:
             self._fail(Exception("Сначала сохраните или отмените черновики текущего листа."))
             return
-        self._set_busy(True)
+        if (self.workbook or {}).get("id") == sheet_id:
+            return
+        waiting = not self.busy
+        self.busy = True
+        if waiting:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            root = self._root_id()
-            self._load_sheet_tree(root or sheet_id, sheet_id)
+            self.workbook = self.client.workbook(sheet_id)
+            if self.workbook.get("is_issued") or self.workbook.get("is_base"):
+                self.unsaved = []
+            else:
+                self.unsaved = self.client.unsaved(sheet_id)
+            self.undo_stack.clear()
+            self.redo_stack.clear()
+            self.busy = False
+            self._refresh_pages()
         except Exception as exc:
+            self.busy = False
             self._fail(exc)
         finally:
-            self._set_busy(False)
+            if waiting:
+                QApplication.restoreOverrideCursor()
 
     def copy_sheet(self, sheet_id: str) -> None:
         source = next((item for item in self.sheets if item.get("id") == sheet_id), None)
@@ -982,6 +1000,16 @@ class MainWindow(QMainWindow):
         source = next((item for item in self.sheets if item.get("id") == sheet_id), None)
         if source is None:
             return
+        for existing in list(self._compare_windows):
+            try:
+                if existing.source_id != sheet_id:
+                    continue
+                existing.showNormal()
+                existing.raise_()
+                existing.activateWindow()
+                return
+            except RuntimeError:
+                self._forget_compare_window(existing)
         window = SheetCompareWindow(
             self.client,
             sheet_id,
@@ -1551,6 +1579,11 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self._save_history_prefs()
+        for window in list(self._compare_windows):
+            try:
+                window.close()
+            except RuntimeError:
+                pass
         try:
             self.client.close()
         except Exception:

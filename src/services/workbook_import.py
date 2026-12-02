@@ -31,7 +31,7 @@ _PARENS = re.compile(r"\([^)]*\)")
 
 
 def load_excel_workbook(data: bytes | BytesIO):
-    return load_workbook(data, data_only=True)
+    return load_workbook(data, data_only=True, read_only=True, keep_links=False)
 
 
 def is_importable_sheet_title(title: str) -> bool:
@@ -170,20 +170,30 @@ def _find_header_row(rows: list[tuple], col_by_label: dict[str, str]) -> int:
     return best_index if best_score > 0 else 0
 
 
-def read_sheet_grid(workbook: Workbook, excel_sheet) -> tuple[dict[tuple[str, str], str], set[str], set[str]]:
+def read_sheet_grid(
+    workbook: Workbook,
+    excel_sheet,
+    *,
+    param_by_label: dict[str, str] | None = None,
+    col_by_label: dict[str, str] | None = None,
+    allowed: set[str] | None = None,
+    known_columns: set[str] | None = None,
+) -> tuple[dict[tuple[str, str], str], set[str], set[str]]:
     rows = list(excel_sheet.iter_rows(values_only=True))
     grid: dict[tuple[str, str], str] = {}
     parameters_present: set[str] = set()
     columns_present: set[str] = set()
     if not rows:
         return grid, parameters_present, columns_present
-    param_by_label = _parameter_lookup()
-    col_by_label = label_to_column_key()
+    param_by_label = param_by_label if param_by_label is not None else _parameter_lookup()
+    col_by_label = col_by_label if col_by_label is not None else label_to_column_key()
     header_index = _find_header_row(rows, col_by_label)
     header = rows[header_index]
     column_keys: dict[int, str] = {}
-    allowed = workbook_service.editable_keys(workbook)
-    known_columns = {item["key"] for item in workbook_service.workbook_columns(workbook)}
+    allowed = allowed if allowed is not None else workbook_service.editable_keys(workbook)
+    known_columns = known_columns if known_columns is not None else {
+        item["key"] for item in workbook_service.workbook_columns(workbook)
+    }
     for index, value in enumerate(header):
         text = _cell_text(value)
         if index == 0 or text.casefold() in SKIP_HEADER_LABELS:
@@ -210,23 +220,16 @@ def read_sheet_grid(workbook: Workbook, excel_sheet) -> tuple[dict[tuple[str, st
     return grid, parameters_present, columns_present
 
 
-def import_sheet(session: Session, workbook: Workbook, excel_sheet, username: str) -> tuple[int, dict[tuple[str, str], str], set[str], set[str]]:
-    grid, parameters_present, columns_present = read_sheet_grid(workbook, excel_sheet)
-    count = 0
-    for (parameter_key, column_key), text in grid.items():
-        cell = workbook_service.get_or_create_cell(session, workbook, parameter_key, column_key)
-        if cell.unified:
-            continue
-        cell.value = text
-        cell.draft_value = None
-        cell.status = "initial"
-        cell.updated_by = username
-        cell.updated_at = workbook_service._now()
-        count += 1
-    workbook.updated_at = workbook_service._now()
-    session.flush()
-    workbook_service.compact_sheet(session, workbook)
-    return count, grid, parameters_present, columns_present
+def import_sheet(
+    session: Session,
+    workbook: Workbook,
+    excel_sheet,
+    username: str,
+    **grid_options,
+) -> tuple[int, dict[tuple[str, str], str], set[str], set[str]]:
+    del session, username
+    grid, parameters_present, columns_present = read_sheet_grid(workbook, excel_sheet, **grid_options)
+    return len(grid), grid, parameters_present, columns_present
 
 
 def _sheet_value(
@@ -242,24 +245,46 @@ def _sheet_value(
     return carried
 
 
+def _ensure_stored_cell(
+    session: Session,
+    workbook: Workbook,
+    stored: dict[tuple[str, str], Cell],
+    key: tuple[str, str],
+) -> Cell:
+    cell = stored.get(key)
+    if cell is not None:
+        return cell
+    cell = Cell(
+        id=workbook_service._new_id(),
+        workbook_id=workbook.id,
+        parameter_key=key[0],
+        column_key=key[1],
+        value=None,
+        draft_value=None,
+        status="empty",
+    )
+    session.add(cell)
+    stored[key] = cell
+    return cell
+
+
 def apply_slice_to_main(
     session: Session,
     main: Workbook,
     values: dict[tuple[str, str], str],
     username: str,
     highlight_keys: set[tuple[str, str]] | None = None,
+    stored: dict[tuple[str, str], Cell] | None = None,
 ) -> None:
     moment = workbook_service._now()
     highlighted = highlight_keys or set()
-    stored = {
-        (cell.parameter_key, cell.column_key): cell
-        for cell in session.query(Cell).filter(Cell.workbook_id == main.id)
-    }
+    if stored is None:
+        stored = {
+            (cell.parameter_key, cell.column_key): cell
+            for cell in session.query(Cell).filter(Cell.workbook_id == main.id)
+        }
     for key, text in values.items():
-        cell = stored.get(key)
-        if cell is None:
-            cell = workbook_service.get_or_create_cell(session, main, key[0], key[1])
-            stored[key] = cell
+        cell = _ensure_stored_cell(session, main, stored, key)
         if cell.unified:
             continue
         cell.value = text or None
@@ -292,6 +317,7 @@ def record_excel_journal(
         (cell.parameter_key, cell.column_key): cell
         for cell in session.query(Cell).filter(Cell.workbook_id == main.id)
     }
+    issued_history_done: set[str] = set()
     for index, sheet in enumerate(sheets):
         stamp = moment + timedelta(seconds=index)
         keys: set[tuple[str, str]] = set(running)
@@ -312,10 +338,7 @@ def record_excel_journal(
             if value != previous:
                 changed_keys.add(key)
         for key, value in next_running.items():
-            cell = stored.get(key)
-            if cell is None:
-                cell = workbook_service.get_or_create_cell(session, sheet, key[0], key[1])
-                stored[key] = cell
+            cell = _ensure_stored_cell(session, sheet, stored, key)
             if cell.unified:
                 continue
             cell.value = value or None
@@ -335,11 +358,9 @@ def record_excel_journal(
                     username,
                     stamp,
                     unique=True,
+                    unique_seen=issued_history_done,
                 )
-                main_cell = main_stored.get(key)
-                if main_cell is None:
-                    main_cell = workbook_service.get_or_create_cell(session, main, key[0], key[1])
-                    main_stored[key] = main_cell
+                main_cell = _ensure_stored_cell(session, main, main_stored, key)
                 if not main_cell.unified:
                     _append_period_history(
                         session,
@@ -356,9 +377,16 @@ def record_excel_journal(
                 highlighted += 1
         running = next_running
         session.flush()
+        session.expire(sheet, ["cells"])
         workbook_service.freeze_as_issued(sheet)
-        session.flush()
-    apply_slice_to_main(session, main, running, username, main_highlight if len(sheets) > 1 else set())
+    apply_slice_to_main(
+        session,
+        main,
+        running,
+        username,
+        main_highlight if len(sheets) > 1 else set(),
+        stored=main_stored,
+    )
     workbook_service.order_project_sheets(workbook_service.list_sheet_workbooks(session, main))
     session.flush()
     return highlighted
@@ -374,9 +402,15 @@ def _append_period_history(
     moment,
     *,
     unique: bool = True,
+    unique_seen: set[str] | None = None,
 ) -> None:
-    if unique and session.query(CellChange.id).filter(CellChange.cell_id == cell.id).first():
-        return
+    if unique:
+        if unique_seen is not None:
+            if cell.id in unique_seen:
+                return
+            unique_seen.add(cell.id)
+        elif session.query(CellChange.id).filter(CellChange.cell_id == cell.id).first():
+            return
     session.add(
         CellChange(
             id=workbook_service._new_id(),

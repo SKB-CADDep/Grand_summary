@@ -222,6 +222,7 @@ class FrozenSheetTable(QTableWidget):
             item = self.horizontalHeaderItem(index)
             labels.append(item.text() if item else "")
         self.frozen.setHorizontalHeaderLabels(labels)
+        self.frozen.clearSpans()
         for row in range(self.rowCount()):
             self.frozen.setRowHeight(row, self.rowHeight(row))
             for col in range(FROZEN_COLUMNS):
@@ -235,6 +236,9 @@ class FrozenSheetTable(QTableWidget):
                     clone.setData(Qt.ItemDataRole.UserRole + 3, source.data(Qt.ItemDataRole.UserRole + 3))
                     clone.setTextAlignment(source.textAlignment())
                 self.frozen.setItem(row, col, clone)
+            span = self.columnSpan(row, 0)
+            if span > 1:
+                self.frozen.setSpan(row, 0, 1, min(span, FROZEN_COLUMNS))
         for col in range(FROZEN_COLUMNS):
             self.frozen.setColumnWidth(col, self.columnWidth(col))
         self.frozen.horizontalHeader().hide()

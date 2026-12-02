@@ -240,6 +240,33 @@ def test_workbook_requires_object_and_table(client):
     assert catalog.status_code == 200
     assert len(catalog.json()["parameters"]) > 50
     assert len(catalog.json()["columns"]) >= 39
+    first = catalog.json()["parameters"][0]
+    assert first["key"] == "stage_marks"
+    assert first["row_kind"] == "stage_mark"
+    assert first["label"] == "Структурные обозначения ступеней"
+
+
+def test_stage_mark_saved_on_stage_columns_only(client):
+    objects = client.get("/api/objects").json()
+    workbook_id = client.post("/api/workbooks", json={"object_id": objects[0]["id"]}).json()["id"]
+    saved = client.post(
+        f"/api/workbooks/{workbook_id}/cells/stage_marks/s1/confirm",
+        json={"value": "ЦВД-1 (лев.)", "comment": "Структурное обозначение ступени"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["value"] == "ЦВД-1 (лев.)"
+    blocked = client.post(
+        f"/api/workbooks/{workbook_id}/cells/stage_marks/s1/confirm",
+        json={"value": "ВД-1", "comment": "Структурное обозначение ступени"},
+    )
+    assert blocked.status_code == 400
+    zku = client.get(f"/api/workbooks/{workbook_id}/catalog").json()["columns"]
+    zku_key = next(item["key"] for item in zku if item.get("kind") == "zku")
+    refused = client.post(
+        f"/api/workbooks/{workbook_id}/cells/stage_marks/{zku_key}/confirm",
+        json={"value": "ЧВД", "comment": "Структурное обозначение ступени"},
+    )
+    assert refused.status_code == 400
 
 
 def test_confirm_requires_comment(client):
@@ -1729,6 +1756,94 @@ def test_history_compare_uses_tabs_range_and_or(client):
     assert cells[("r010", "s1")]["compare_highlight"] is True
     assert cells[("r010", "s1")]["excel_highlight"] is False
     assert {item["value"] for item in cells[("r010", "s1")]["compare_against"]} == {"120", "130"}
+    assert cells[("r010", "s1")]["compare_history"] == []
+    pair_history = client.post(
+        f"/api/workbooks/{main['id']}/cells/r010/s1/compare",
+        json={"sheet_ids": [first_issued["id"], middle["id"]], "combine": "or"},
+    )
+    history_comments = [item.get("comment") or "" for item in pair_history.json()["compare_history"]]
+    assert any("Отличие от вкладки" in text for text in history_comments)
+    empty = cells.get(("r011", "s1"))
+    if empty is not None:
+        assert empty["compare_highlight"] is False
+
+    only_last = client.post(
+        f"/api/workbooks/{main['id']}/compare-sheet",
+        json={"sheet_ids": [last["id"]], "combine": "or"},
+    )
+    assert [item["sheet_name"] for item in only_last.json()["targets"]] == ["01.04.2026"]
+    last_history = client.post(
+        f"/api/workbooks/{main['id']}/cells/r010/s1/compare",
+        json={"sheet_ids": [last["id"]], "combine": "or"},
+    )
+    only_comments = " ".join(item.get("comment") or "" for item in last_history.json()["compare_history"])
+    assert "01.04.2026" in only_comments
+    assert "15.03.2026" not in only_comments
+
+    same_number = client.post(
+        f"/api/workbooks/{main['id']}/cells/r010/s1/confirm",
+        json={"value": "140.0", "comment": "Тот же размер"},
+    )
+    assert same_number.status_code == 200, same_number.text
+    numeric = client.post(
+        f"/api/workbooks/{main['id']}/compare-sheet",
+        json={"sheet_ids": [last["id"]], "combine": "or"},
+    )
+    numeric_cells = {
+        (cell["parameter_key"], cell["column_key"]): cell for cell in numeric.json()["workbook"]["cells"]
+    }
+    assert numeric_cells[("r010", "s1")]["compare_highlight"] is False
+
+
+def test_compare_highlights_empty_stage_against_filled(client):
+    excel = Workbook()
+    first = excel.active
+    first.title = "Полный"
+    first.append(["Наименование параметра", "1", "2"])
+    first.append(["Высота сопловой лопатки, мм", 120, 50])
+    content = BytesIO()
+    excel.save(content)
+    content.seek(0)
+    workbook_id = _workbook_id(client)
+    imported = client.post(
+        f"/api/workbooks/{workbook_id}/import-excel",
+        files={"file": ("stages.xlsx", content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert imported.status_code == 200, imported.text
+    main, issued = imported.json()["sheets"]
+    cleared = client.post(
+        f"/api/workbooks/{main['id']}/cells/r010/s2/confirm",
+        json={"value": "", "comment": "Нет данных по ступени"},
+    )
+    assert cleared.status_code == 200, cleared.text
+    from_main = client.post(
+        f"/api/workbooks/{main['id']}/compare-sheet",
+        json={"sheet_ids": [issued["id"]], "combine": "or"},
+    )
+    main_cells = {
+        (cell["parameter_key"], cell["column_key"]): cell
+        for cell in from_main.json()["workbook"]["cells"]
+    }
+    assert not (main_cells[("r010", "s2")].get("value") or "").strip()
+    assert main_cells[("r010", "s2")]["compare_highlight"] is True
+    assert main_cells[("r010", "s1")]["compare_highlight"] is False
+    empty_history = client.post(
+        f"/api/workbooks/{main['id']}/cells/r010/s2/compare",
+        json={"sheet_ids": [issued["id"]], "combine": "or"},
+    )
+    comments = " ".join(item.get("comment") or "" for item in empty_history.json()["compare_history"])
+    assert "Отличие от вкладки" in comments
+
+    from_issued = client.post(
+        f"/api/workbooks/{issued['id']}/compare-sheet",
+        json={"sheet_ids": [main["id"]], "combine": "or"},
+    )
+    issued_cells = {
+        (cell["parameter_key"], cell["column_key"]): cell
+        for cell in from_issued.json()["workbook"]["cells"]
+    }
+    assert issued_cells[("r010", "s2")]["value"] == "50"
+    assert issued_cells[("r010", "s2")]["compare_highlight"] is True
 
 
 def test_other_sheet_inherits_unchanged_primary_cells(client):

@@ -446,7 +446,9 @@ def _rows_for_export(parameters: list[dict], selected_keys: set[str]) -> list[di
     }
     rows: list[dict] = []
     for index, item in enumerate(parameters):
-        if item.get("row_kind") == "section":
+        if item.get("row_kind") == "stage_mark":
+            rows.append(item)
+        elif item.get("row_kind") == "section":
             if index in included_sections:
                 rows.append(item)
         elif item.get("key") in selected_keys:
@@ -586,7 +588,7 @@ def build_id_table_docx(
     selected_keys = set(selected_parameter_keys)
     catalog = workbook_parameters(workbook)
     parameters = _rows_for_export(catalog, selected_keys)
-    editable = [item for item in parameters if item.get("row_kind") != "section"]
+    editable = [item for item in parameters if item.get("row_kind") not in {"section", "stage_mark"}]
     if not editable:
         raise ValueError("Нет выбранных параметров")
     columns = [item for item in workbook_columns(workbook) if item["key"] in set(selected_column_keys)]
@@ -611,7 +613,7 @@ def build_id_table_docx(
 
     frozen_rows: list[list[str]] = []
     for parameter in parameters:
-        section_row = parameter.get("row_kind") == "section"
+        section_row = parameter.get("row_kind") in {"section", "stage_mark"}
         frozen_rows.append(
             [
                 parameter_display_label(parameter),
@@ -673,9 +675,11 @@ def _add_id_data_table(
             )
         body.append(row)
     for row_index, row in enumerate(body):
-        fill = HEADER_FILL if row_index == 0 or parameters[row_index - 1].get("row_kind") == "section" else None
+        fill = HEADER_FILL if row_index == 0 or parameters[row_index - 1].get("row_kind") in {"section", "stage_mark"} else None
         for tc, (text, numbers), width in zip(table._tbl.tr_lst[row_index].tc_lst, row, widths):
             _write_table_cell(tc, text or "", width, fill, numbers)
+        if row_index > 0 and parameters[row_index - 1].get("row_kind") == "stage_mark":
+            table.cell(row_index, 0).merge(table.cell(row_index, 2))
 
 
 def _add_report_note_list(document, notes: list[dict]) -> None:

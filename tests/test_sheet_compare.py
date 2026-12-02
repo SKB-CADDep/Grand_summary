@@ -23,4 +23,8 @@ def test_checked_only_when_range_empty():
 
 def test_values_differ_treats_empty_as_equal():
     assert values_differ(None, "") is False
+    assert values_differ(" ", "—") is False
+    assert values_differ("120", "120.0") is False
     assert values_differ("120", "130") is True
+    assert values_differ("120", "") is True
+    assert values_differ(None, "112") is True

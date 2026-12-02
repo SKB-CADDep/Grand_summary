@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from functools import lru_cache
+
 from src.paths import materials_database_dir
 
 SKIP_NAMES = {"source"}
 
 
+@lru_cache(maxsize=1)
 def list_material_names() -> list[str]:
     root = materials_database_dir() / "data"
     if not root.is_dir():

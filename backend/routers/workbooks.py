@@ -101,7 +101,7 @@ def get_workbook(
     username: str = Depends(require_reader),
 ):
     workbook = _workbook_or_404(session, workbook_id)
-    return workbook_service.workbook_payload(session, workbook)
+    return workbook_service.workbook_payload(session, workbook, compact=False)
 
 
 @router.get("/workbooks/{workbook_id}/sheets")
@@ -519,6 +519,12 @@ async def import_excel_sheets(
         parameters_present: list[set[str]] = []
         columns_present: list[set[str]] = []
         existing_names = {item.sheet_name.casefold() for item in sheets}
+        grid_options = {
+            "param_by_label": workbook_import._parameter_lookup(),
+            "col_by_label": workbook_import.label_to_column_key(),
+            "allowed": workbook_service.editable_keys(root),
+            "known_columns": {item["key"] for item in workbook_service.workbook_columns(root)},
+        }
         for index, excel_sheet in enumerate(importable_sheets):
             base_name = excel_sheet.title[:255] or f"Лист {index + 1}"
             name = base_name
@@ -533,7 +539,7 @@ async def import_excel_sheets(
             )
             target.sheet_name = name
             count, grid, present_parameters, present_columns = workbook_import.import_sheet(
-                session, target, excel_sheet, username
+                session, target, excel_sheet, username, **grid_options
             )
             imported_count += count
             grids.append(grid)

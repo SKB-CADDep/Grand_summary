@@ -77,6 +77,7 @@ class CellOut(BaseModel):
     last_change_id: str | None = None
     compare_highlight: bool = False
     compare_against: list["CellCompareSheetOut"] = Field(default_factory=list)
+    compare_history: list[dict] = Field(default_factory=list)
 
 
 class CellUnificationRequest(BaseModel):
@@ -135,6 +136,7 @@ class CellCompareOut(BaseModel):
     targets: list[CellCompareSheetOut]
     differs_any: bool
     differs_all: bool
+    compare_history: list[dict] = Field(default_factory=list)
 
 
 class UnsavedCellOut(BaseModel):

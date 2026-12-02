@@ -52,7 +52,7 @@ def test_native_ui_imports_without_webengine():
     assert "Добавить ссылку" in table_source
     assert "структуру шапки" in table_source
     assert "clear_highlight_btn" not in table_source
-    assert "Снять оранжевую подсветку" in table_source
+    assert "Снять оранжевую подсветку" not in table_source
     assert "Копировать" in table_source
     assert "_paste_cells" in table_source
     assert "Отметить как выданный" in table_source
@@ -100,27 +100,13 @@ def test_native_ui_imports_without_webengine():
     assert _status_color({"status": "empty"}, "section").name() == COMPUTED
 
 
-def test_clear_orange_highlight_is_a_context_action(monkeypatch):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtWidgets import QApplication, QMenu
+def test_clear_orange_highlight_is_not_a_context_action():
+    import inspect
 
-    app = QApplication.instance() or QApplication([])
     from desktop.ui.table_page import TablePage
 
-    page = TablePage()
-    page.can_write = True
-    hidden = QMenu()
-    page._add_clear_highlight_action(hidden)
-    assert hidden.actions() == []
-    page._cells = {"r010:s1": {"excel_highlight": True}}
-    shown = QMenu()
-    page._add_clear_highlight_action(shown)
-    labels = [action.text() for action in shown.actions() if action.text()]
-    assert labels == ["Снять оранжевую подсветку"]
-    page.close()
-    hidden.close()
-    shown.close()
-    app.processEvents()
+    assert not hasattr(TablePage, "_add_clear_highlight_action")
+    assert "Снять оранжевую подсветку" not in inspect.getsource(TablePage)
 
 
 def test_object_search_popup_closes_after_pick(monkeypatch):
@@ -662,7 +648,7 @@ def test_history_presentation_opens_from_the_history_panel(monkeypatch):
 def test_sheet_compare_opens_id_table_with_orange_diffs(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QApplication, QCheckBox
+    from PyQt6.QtWidgets import QApplication, QCheckBox, QWidget
 
     app = QApplication.instance() or QApplication([])
     from desktop.ui.compare_window import SheetCompareWindow
@@ -686,6 +672,7 @@ def test_sheet_compare_opens_id_table_with_orange_diffs(monkeypatch):
     labels = [action.text() for action in page._sheet_context_menu("main").actions()]
     assert "Сравнить данные" in labels
 
+    host = QWidget()
     window = SheetCompareWindow(
         client=None,
         source_id="main",
@@ -695,7 +682,9 @@ def test_sheet_compare_opens_id_table_with_orange_diffs(monkeypatch):
             {"id": "a", "name": "15.03.2026"},
             {"id": "b", "name": "01.04.2026"},
         ],
+        parent=host,
     )
+    assert window.parent() is None
     assert [box.text() for box in window.findChildren(QCheckBox)] == ["15.03.2026", "01.04.2026"]
     window.findChildren(QCheckBox)[0].setChecked(True)
     window.range_from.setCurrentIndex(window.range_from.findData("a"))
@@ -916,6 +905,10 @@ def test_base_sheet_is_read_only_in_the_table(monkeypatch):
     assert page.sheet_bar.buttons["work"].property("baseSheet") is False
     assert page.sheet_bar.buttons["work"].property("mainSheet") is True
     assert page.sheet_bar._toggle is not None
+    assert page.sheet_host.property("sheetKind") == "base"
+    assert page.sheet_bar.property("sheetKind") == "base"
+    assert page.sheet_bar.buttons["work"].isChecked() is False
+    assert page.sheet_bar.buttons["base"].isChecked() is True
     app.processEvents()
 
 
@@ -946,6 +939,10 @@ def test_issued_sheet_shows_flag_and_is_read_only(monkeypatch):
     assert page.sheet_bar.buttons["primary"].icon().isNull()
     assert page.sheet_bar.buttons["primary"].property("mainSheet") is True
     assert page.sheet_bar.buttons["issued"].property("mainSheet") is False
+    assert page.sheet_bar.buttons["issued"].property("issuedSheet") is True
+    assert page.sheet_host.property("sheetKind") == "issued"
+    assert page.sheet_bar.buttons["issued"].isChecked() is True
+    assert page.sheet_bar.buttons["primary"].isChecked() is False
     assert "только для просмотра" in page.mode_hint.text()
     assert "Предварительные данные" in page.mode_hint.text()
     assert page._show_change_highlight() is False
@@ -1331,7 +1328,7 @@ def test_report_selects_groups_blocks_rows_and_column_groups():
     from PyQt6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
-    from desktop.ui.report_page import ReportPage, section_descendants
+    from desktop.ui.report_page import ReportPage, column_groups, section_descendants
 
     catalog_path = Path(__file__).parents[1] / "templates" / "parameter_catalog.json"
     real = json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -1390,7 +1387,14 @@ def test_report_selects_groups_blocks_rows_and_column_groups():
     page._toggle_column("s1")
     assert page._included_cols == {"s2"}
     page._toggle_header_group(5)
+    assert page._included_cols == {"s2"}
+    page._toggle_column("pku1")
     assert page._included_cols == {"s2", "pku1"}
+    header = page.table.horizontalHeader()
+    groups = column_groups(catalog["columns"])
+    assert [group["kind"] for group in groups] == ["stage", "pku"]
+    assert header._group_mark_rect(groups[0]) is not None
+    assert header._group_mark_rect(groups[1]) is None
     page.close()
     app.processEvents()
 
@@ -1540,5 +1544,53 @@ def test_report_page_shows_numbered_notes_under_table():
     assert page.table.item(0, 3).text().startswith("150")
     assert page.notes_box.isVisible()
     assert "*1 Уточнить чертёж" in page.notes_box.text()
+    page.close()
+    app.processEvents()
+
+
+def test_stage_mark_row_merges_frozen_columns_and_hosts_editor(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    from desktop.ui.stage_mark_editor import StageMarkEditor
+    from desktop.ui.table_page import TablePage
+    from src.services.stage_marks import STAGE_MARK_KEY, STAGE_MARK_LABEL
+
+    page = TablePage()
+    page.set_mode("edit")
+    page.set_data(
+        object_name="Объект",
+        catalog={
+            "columns": [
+                {"key": "s1", "label": "1", "kind": "stage"},
+                {"key": "pku1", "label": "1 ПКУ", "kind": "pku"},
+            ],
+            "parameters": [
+                {"key": STAGE_MARK_KEY, "label": STAGE_MARK_LABEL, "row_kind": "stage_mark", "indent": 0},
+                {"key": "r004", "label": "Характеристики проточной части:", "row_kind": "section", "indent": 0},
+                {"key": "r010", "label": "Высота", "row_kind": "editable", "indent": 1, "unit": "мм"},
+            ],
+        },
+        workbook={
+            "id": "sheet",
+            "is_primary": True,
+            "is_issued": False,
+            "cells": [{"parameter_key": STAGE_MARK_KEY, "column_key": "s1", "value": "ЦСД-1", "display": "ЦСД-1"}],
+            "sheet_name": "Исходные данные",
+        },
+        unsaved=[],
+        sheets=[{"id": "sheet", "name": "Исходные данные", "is_primary": True}],
+        can_write=True,
+        busy=False,
+    )
+    assert page.table.columnSpan(0, 0) == 4
+    assert page.table.item(0, 0).text() == STAGE_MARK_LABEL
+    assert page.table.item(1, 1).text().startswith("Характеристики проточной части")
+    editor = page.table.cellWidget(0, 4)
+    assert isinstance(editor, StageMarkEditor)
+    assert editor.value() == "ЦСД-1"
+    assert page.table.item(0, 4).text() == ""
+    assert page.table.cellWidget(0, 5) is None
     page.close()
     app.processEvents()

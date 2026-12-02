@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFrame,
@@ -29,13 +32,17 @@ class SheetCompareWindow(QMainWindow):
         sheets: list[dict],
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(None)
         self.client = client
         self.source_id = source_id
         self.source_name = source_name
         self.sheets = list(sheets)
+        self._compare_body: dict = {}
         self.setWindowTitle(f"Сравнение данных — {source_name}")
         configure_independent_window(self)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        if parent is not None:
+            self.setWindowIcon(parent.windowIcon())
         self.resize(1180, 760)
         self.setMinimumSize(880, 560)
 
@@ -137,11 +144,15 @@ class SheetCompareWindow(QMainWindow):
             self.pick_error.show()
             return
         self.pick_error.hide()
+        self._compare_body = body
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
         try:
             payload = self.client.compare_sheet(self.source_id, body)
         except ApiError as exc:
             QMessageBox.warning(self, "Сравнение", str(exc))
             return
+        finally:
+            QApplication.restoreOverrideCursor()
         self.show_result(payload)
 
     def show_result(self, payload: dict) -> None:
@@ -169,10 +180,16 @@ class SheetCompareWindow(QMainWindow):
         self.table_page.set_history_layout("right", True, {"right": 360, "bottom": 260})
 
     def _load_history(self, parameter_key: str, column_key: str) -> None:
+        cell = self.table_page._cells.get(f"{parameter_key}:{column_key}") or {}
+        embedded = cell.get("compare_history")
+        if embedded:
+            self.table_page.set_history(embedded)
+            return
         if self.client is None:
             return
         try:
-            self.table_page.set_history(self.client.history(self.source_id, parameter_key, column_key))
+            payload = self.client.compare_cell(self.source_id, parameter_key, column_key, self._compare_body)
+            self.table_page.set_history(payload.get("compare_history") or [])
         except ApiError:
             self.table_page.set_history([])
 

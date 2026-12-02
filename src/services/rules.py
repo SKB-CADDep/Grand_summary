@@ -16,6 +16,7 @@ def load_rules() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=512)
 def options_for(parameter_key: str) -> list[str]:
     data = load_rules()
     dict_id = (data.get("dictionary_for") or {}).get(parameter_key)

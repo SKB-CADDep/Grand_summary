@@ -112,58 +112,70 @@ QPushButton[tab="true"]:disabled {
 QPushButton[tab="true"]:focus {
   outline: none;
 }
+QFrame#id-sheet-host {
+  background: transparent;
+  border: none;
+}
 QPushButton[sheetTab="true"] {
-  background: #f3f7fc;
+  background: #eef3f8;
+  color: #4a5d6e;
   border: 1px solid #d9e3f0;
-  border-bottom: 1px solid #d9e3f0;
   border-radius: 8px 8px 0 0;
-  padding: 7px 14px;
-  margin-bottom: -1px;
+  padding: 8px 14px;
+  margin: 0;
+  min-height: 22px;
 }
-QPushButton[sheetTab="true"]:checked {
+QPushButton[sheetTab="true"]:hover:!checked:!disabled {
+  background: #f7fbff;
+}
+QFrame#guide-sheet QPushButton[sheetTab="true"]:checked {
   background: #ffffff;
-  border-color: #d9e3f0;
-  border-bottom-color: #ffffff;
+  color: #1a3348;
+  border: 1px solid #c3d8f2;
   font-weight: 600;
 }
+QFrame#guide-sheet QPushButton[sheetTab="true"][mainSheet="true"],
 QPushButton[sheetTab="true"][mainSheet="true"] {
-  background: #1d6fd0;
-  color: #ffffff;
-  border-color: #1558a8;
+  background: #eaf3fc;
+  color: #1d6fd0;
+  border: 2px solid #1d6fd0;
+  font-weight: 600;
 }
+QFrame#guide-sheet QPushButton[sheetTab="true"][mainSheet="true"]:checked,
 QPushButton[sheetTab="true"][mainSheet="true"]:checked {
-  background: #1558a8;
-  color: #ffffff;
-  border-color: #0f4a91;
-  border-bottom-color: #1558a8;
-  font-weight: 600;
+  background: #ffffff;
+  color: #1558a8;
+  border: 2px solid #1d6fd0;
 }
+QFrame#guide-sheet QPushButton[sheetTab="true"][mainSheet="true"]:disabled,
 QPushButton[sheetTab="true"][mainSheet="true"]:disabled {
-  background: #7aa7d9;
-  color: #eef5fc;
-  border-color: #6b98c8;
+  background: #f0f6fc;
+  color: #7aa7d9;
+  border-color: #9fc0e4;
 }
+QFrame#guide-sheet QPushButton[sheetTab="true"][baseSheet="true"],
 QPushButton[sheetTab="true"][baseSheet="true"] {
-  background: #6b7380;
-  color: #ffffff;
-  border-color: #565e6a;
+  background: #eceef1;
+  color: #454c56;
+  border: 1px solid #9aa2ad;
 }
+QFrame#guide-sheet QPushButton[sheetTab="true"][baseSheet="true"]:checked,
 QPushButton[sheetTab="true"][baseSheet="true"]:checked {
-  background: #565e6a;
-  color: #ffffff;
-  border-color: #454c56;
-  border-bottom-color: #565e6a;
+  background: #ffffff;
+  color: #454c56;
+  border: 2px solid #565e6a;
   font-weight: 600;
 }
+QFrame#guide-sheet QPushButton[sheetTab="true"][baseSheet="true"]:disabled,
 QPushButton[sheetTab="true"][baseSheet="true"]:disabled {
-  background: #9aa2ad;
-  color: #f3f4f6;
-  border-color: #8a929c;
+  background: #f3f4f6;
+  color: #9aa2ad;
+  border-color: #c5cad1;
 }
+QFrame#guide-sheet,
 QFrame#sheet-tabs {
   background: transparent;
   border: none;
-  border-bottom: 1px solid #d9e3f0;
 }
 QToolButton#sheet-versions-toggle {
   background: transparent;
@@ -182,7 +194,9 @@ QToolButton#sheet-versions-toggle:disabled {
   background: transparent;
   color: #c5d0d8;
 }
-QTableWidget#id-sheet {
+QTableWidget#id-sheet,
+QTableWidget#guide-table {
+  border: 1px solid #d9e3f0;
   border-radius: 0;
 }
 QTableWidget#id-sheet-frozen {

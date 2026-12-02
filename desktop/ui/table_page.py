@@ -33,13 +33,22 @@ from PyQt6.QtWidgets import (
 from desktop.ui.icons import eye_icon, issued_kind_icon, pencil_icon
 from src.issued_kinds import CHOICES, issued_kind_label, normalize_issued_kind
 from desktop.ui.sheet_table import FROZEN_COLUMNS, FrozenSheetTable
+from desktop.ui.stage_mark_editor import StageMarkEditor
 from desktop.ui.style import COMPUTED, CONFIRMED, DRAFT, HIGHLIGHT, IMPORTED, PARAM_BG, PRIMARY, SECTION_BG, TRIANGLE, UNIFIED
 from src.services.report_generation import parameter_designation, parameter_display_label
+from src.services.stage_marks import (
+    STAGE_MARK_COMMENT,
+    STAGE_MARK_LABEL,
+    is_stage_column,
+    is_stage_mark_param,
+    used_digits_for_base,
+)
 
 PARAM_ROLE = Qt.ItemDataRole.UserRole
 COLUMN_ROLE = Qt.ItemDataRole.UserRole + 1
 OPTIONS_ROLE = Qt.ItemDataRole.UserRole + 2
 KIND_ROLE = Qt.ItemDataRole.UserRole + 3
+STAGE_VALUE_ROLE = Qt.ItemDataRole.UserRole + 5
 DATA_COLUMN = FROZEN_COLUMNS
 UNIT_ROLE = Qt.ItemDataRole.UserRole + 4
 STAGE_WIDTH_TEXT = "Единичные НЛ"
@@ -156,6 +165,19 @@ class CellDelegate(QStyledItemDelegate):
         model.setData(index, editor.text(), Qt.ItemDataRole.EditRole)
 
 
+def _catalog_layout(catalog: dict | None) -> tuple | None:
+    if not catalog:
+        return None
+    columns = tuple(
+        (item.get("key"), item.get("label"), item.get("kind")) for item in catalog.get("columns") or []
+    )
+    parameters = tuple(
+        (item.get("key"), item.get("label"), item.get("row_kind"), item.get("indent"), item.get("unit"))
+        for item in catalog.get("parameters") or []
+    )
+    return (columns, parameters)
+
+
 def _is_main_sheet(sheet: dict) -> bool:
     return bool(sheet.get("is_primary") and not sheet.get("is_base"))
 
@@ -175,13 +197,15 @@ class SheetTabBar(QFrame):
         self._versions_collapsed = False
         self._version_ids: set[str] = set()
         self._main_id = ""
+        self._sheet_signature = None
         self._toggle: QToolButton | None = None
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 0, 8, 0)
+        layout.setContentsMargins(8, 6, 8, 0)
         layout.setSpacing(3)
         self._row = QWidget()
+        self._row.setMinimumHeight(36)
         self._row_layout = QHBoxLayout(self._row)
-        self._row_layout.setContentsMargins(0, 0, 0, 0)
+        self._row_layout.setContentsMargins(0, 2, 0, 2)
         self._row_layout.setSpacing(3)
         self._row_layout.addStretch(1)
         scroller = QScrollArea()
@@ -189,7 +213,7 @@ class SheetTabBar(QFrame):
         scroller.setFrameShape(QFrame.Shape.NoFrame)
         scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroller.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroller.setFixedHeight(38)
+        scroller.setFixedHeight(52)
         scroller.setWidget(self._row)
         layout.addWidget(scroller)
 
@@ -203,9 +227,31 @@ class SheetTabBar(QFrame):
         self._toggle = None
         self._version_ids = set()
         self._main_id = ""
+        signature = tuple(
+            (
+                str(item.get("id") or ""),
+                item.get("name") or "",
+                bool(item.get("is_primary")),
+                bool(item.get("is_issued")),
+                bool(item.get("is_base")),
+                str(item.get("issued_kind") or ""),
+            )
+            for item in sheets
+        )
         current = next((item for item in sheets if str(item.get("id") or "") == str(current_id or "")), None)
         if current is not None and _is_version_sheet(current):
             self._versions_collapsed = False
+        if signature == getattr(self, "_sheet_signature", None) and self.buttons:
+            busy = bool(self.property("busy"))
+            for sheet_id, button in self.buttons.items():
+                button.setChecked(sheet_id == str(current_id or ""))
+                button.setEnabled(not busy)
+            current_btn = self.buttons.get(str(current_id or ""))
+            if current_btn is not None:
+                current_btn.raise_()
+            self._apply_version_visibility()
+            return
+        self._sheet_signature = signature
         has_versions = any(_is_version_sheet(item) for item in sheets)
         for sheet in sheets:
             sheet_id = str(sheet.get("id") or "")
@@ -223,10 +269,12 @@ class SheetTabBar(QFrame):
             button.setProperty("sheetTab", True)
             button.setProperty("mainSheet", _is_main_sheet(sheet))
             button.setProperty("baseSheet", bool(sheet.get("is_base")))
+            button.setProperty("issuedSheet", bool(sheet.get("is_issued") and not sheet.get("is_base")))
             button.setCheckable(True)
             button.setAutoExclusive(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+            button.setFixedHeight(36)
             bold = QFont(button.font())
             bold.setWeight(QFont.Weight.DemiBold)
             extra = 44 if sheet.get("is_issued") else 28
@@ -249,6 +297,9 @@ class SheetTabBar(QFrame):
             if _is_version_sheet(sheet):
                 self._version_ids.add(sheet_id)
         self._apply_version_visibility()
+        current_btn = self.buttons.get(str(current_id or ""))
+        if current_btn is not None:
+            current_btn.raise_()
 
     def _add_versions_toggle(self) -> None:
         toggle = QToolButton()
@@ -333,6 +384,7 @@ class TablePage(QWidget):
         self.table_mode = "view"
         self.structure_edit = False
         self._cells: dict[str, dict] = {}
+        self._grid_layout = None
         self._rebuilding = False
         self._selected: tuple[str, str] | None = None
         self._find_hits: list[tuple[int, int]] = []
@@ -501,15 +553,20 @@ class TablePage(QWidget):
         self.sheet_bar.setObjectName("guide-sheet")
         self.sheet_bar.sheet_selected.connect(self._sheet_changed)
         self.sheet_bar.menu_requested.connect(self._sheet_menu_at)
-        root.addWidget(self.sheet_bar)
 
         self.table_caption = QLabel()
         self.table_caption.setObjectName("table-caption")
         self.table_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.table_caption.setWordWrap(True)
         self.table_caption.hide()
-        root.addWidget(self.table_caption)
 
+        self.sheet_host = QFrame()
+        self.sheet_host.setObjectName("id-sheet-host")
+        sheet_stack = QVBoxLayout(self.sheet_host)
+        sheet_stack.setContentsMargins(0, 0, 0, 0)
+        sheet_stack.setSpacing(0)
+        sheet_stack.addWidget(self.sheet_bar)
+        sheet_stack.addWidget(self.table_caption)
         split = QSplitter()
         split.setOrientation(Qt.Orientation.Horizontal)
         self.table = FrozenSheetTable()
@@ -554,9 +611,9 @@ class TablePage(QWidget):
         self.edit_row = QWidget()
         edit_layout = QVBoxLayout(self.edit_row)
         edit_layout.setContentsMargins(0, 0, 0, 0)
-        self.link_edit = QLineEdit()
-        self.link_edit.setPlaceholderText("Ссылка на документ (прячется в номере)")
-        self.link_edit.editingFinished.connect(self._save_link_draft)
+        self.value_edit = QLineEdit()
+        self.value_edit.setPlaceholderText("Значение ячейки")
+        self.value_edit.editingFinished.connect(self._save_value_draft)
         self.comment_edit = QLineEdit()
         self.comment_edit.setPlaceholderText("Комментарий (обязателен)")
         btn_row = QHBoxLayout()
@@ -566,7 +623,7 @@ class TablePage(QWidget):
         self.discard_btn.clicked.connect(self._discard)
         btn_row.addWidget(self.confirm_btn)
         btn_row.addWidget(self.discard_btn)
-        edit_layout.addWidget(self.link_edit)
+        edit_layout.addWidget(self.value_edit)
         edit_layout.addWidget(self.comment_edit)
         edit_layout.addLayout(btn_row)
         hist.addWidget(self.edit_row)
@@ -621,7 +678,9 @@ class TablePage(QWidget):
         split.addWidget(self.history_panel)
         split.setStretchFactor(0, 1)
         split.setSizes([900, 360])
-        root.addWidget(split, 1)
+        sheet_stack.addWidget(split, 1)
+        root.addWidget(self.sheet_host, 1)
+        self.sheet_host.hide()
         self._history_position = "right"
         self._comment_mode = False
 
@@ -683,9 +742,12 @@ class TablePage(QWidget):
             f"{cell.get('parameter_key')}:{cell.get('column_key')}": cell for cell in (workbook or {}).get("cells") or []
         }
         has_book = catalog is not None and workbook is not None
+        if not has_book:
+            self._grid_layout = None
         self.empty.setVisible(not has_book and not self._compare_view)
         self.table.setVisible(has_book)
         self.sheet_bar.setVisible(has_book and not self._compare_view)
+        self.sheet_host.setVisible(has_book or self._compare_view)
         writable = can_write and not busy and has_book
         self.save_btn.setEnabled(writable)
         self.import_btn.setEnabled(writable)
@@ -702,9 +764,15 @@ class TablePage(QWidget):
             self.structure_panel.show()
         else:
             self.structure_panel.hide()
+        layout = _catalog_layout(catalog)
+        same_grid = layout is not None and layout == self._grid_layout and self.table.rowCount() > 0
         self._fill_sheets()
-        self._fill_columns()
-        self._rebuild_table()
+        if same_grid:
+            self._refresh_data_cells()
+        else:
+            self._fill_columns()
+            self._rebuild_table()
+            self._grid_layout = layout
         self._refresh_hints()
 
     def set_history_layout(self, position: str, opened: bool, sizes: dict) -> None:
@@ -781,13 +849,6 @@ class TablePage(QWidget):
     def _has_excel_highlight(self) -> bool:
         return any(cell.get("excel_highlight") for cell in self._cells.values())
 
-    def _add_clear_highlight_action(self, menu: QMenu) -> None:
-        if not self._has_excel_highlight():
-            return
-        menu.addSeparator()
-        action = menu.addAction("Снять оранжевую подсветку", self.clear_excel_highlight_requested.emit)
-        action.setEnabled(self.can_write and not self.busy)
-
     def _refresh_hints(self) -> None:
         if self._compare_view:
             self.mode_hint.setText("Оранжевым отмечены ячейки, которые отличаются от выбранных вкладок. Только просмотр.")
@@ -804,7 +865,7 @@ class TablePage(QWidget):
             else:
                 self.mode_hint.setText("Жёлтый — черновик, зелёный — сохранено, серый — группа или заблокировано правилом.")
         elif self._has_excel_highlight():
-            self.mode_hint.setText("Оранжевым отмечены изменения между листами Excel. Снять подсветку можно правой кнопкой мыши.")
+            self.mode_hint.setText("Оранжевым отмечены изменения между листами Excel.")
         else:
             self.mode_hint.setText("Просмотр: значения не меняются. Чтобы править ячейки, включите режим редактирования.")
         if self.unsaved:
@@ -825,10 +886,30 @@ class TablePage(QWidget):
             )
         else:
             self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._set_stage_mark_writable(editing)
+
+    def _sheet_kind(self) -> str:
+        book = self.workbook or {}
+        if book.get("is_base"):
+            return "base"
+        if book.get("is_issued"):
+            return "issued"
+        if book.get("is_primary"):
+            return "main"
+        return "other"
+
+    def _apply_sheet_chrome(self) -> None:
+        kind = self._sheet_kind()
+        for widget in (self.sheet_host, self.sheet_bar, self.table):
+            widget.setProperty("sheetKind", kind)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+            widget.update()
 
     def _fill_sheets(self) -> None:
         self.sheet_bar.setProperty("busy", self.busy)
         self.sheet_bar.set_sheets(self.sheets, (self.workbook or {}).get("id"))
+        self._apply_sheet_chrome()
 
     def _fill_columns(self) -> None:
         current = self.column_combo.currentData()
@@ -866,7 +947,13 @@ class TablePage(QWidget):
             return
         self.table.blockSignals(True)
         try:
-            if item.text() != str(text):
+            widget = self.table.cellWidget(row, DATA_COLUMN + col)
+            if isinstance(widget, StageMarkEditor):
+                item.setText("")
+                item.setData(STAGE_VALUE_ROLE, str(text))
+                if widget.value() != str(text):
+                    widget.set_value(str(text))
+            elif item.text() != str(text):
                 item.setText(str(text))
             color = _status_color(
                 cell,
@@ -877,9 +964,13 @@ class TablePage(QWidget):
             self._decorate_cell_item(item, cell, selected=self._selected == (param, column))
             if self._selected == (param, column):
                 self.discard_btn.setEnabled(cell.get("status") == "draft")
-                self._show_cell_link(cell)
+                self.value_edit.blockSignals(True)
+                self.value_edit.setText(str(text))
+                self.value_edit.blockSignals(False)
+                self.link_view.hide()
         finally:
             self.table.blockSignals(False)
+        self._refresh_stage_mark_digits()
         self._refresh_hints()
 
     def _hide_row_numbers(self) -> None:
@@ -989,6 +1080,7 @@ class TablePage(QWidget):
             self.table_caption.setVisible(bool(titles))
             self.table.setColumnCount(DATA_COLUMN + len(columns))
             self.table.setRowCount(len(parameters))
+            self.table.clearSpans()
             self.table.setHorizontalHeaderLabels(
                 ["№", "Наименование параметра", "Обозначение", "Ед. изм."] + [col.get("label") or "" for col in columns]
             )
@@ -1001,44 +1093,56 @@ class TablePage(QWidget):
             number = 0
             for row, param in enumerate(parameters):
                 unit = param.get("unit") or ""
+                stage_mark = is_stage_mark_param(param)
                 editable = param.get("row_kind") == "editable"
                 if editable:
                     number += 1
                 row_bg = QBrush(QColor(SECTION_BG if not editable else PARAM_BG))
-                number_item = QTableWidgetItem(str(number) if editable else "")
-                number_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                number_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                number_item.setBackground(row_bg)
-                self.table.setItem(row, 0, number_item)
-                name = QTableWidgetItem(("    " * int(param.get("indent") or 0)) + parameter_display_label(param))
-                name.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                name.setData(PARAM_ROLE, param.get("key"))
-                name.setData(KIND_ROLE, "param")
-                name.setBackground(row_bg)
-                self.table.setItem(row, 1, name)
-                designation = QTableWidgetItem(parameter_designation(param))
-                designation.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                designation.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                designation.setBackground(row_bg)
-                self.table.setItem(row, 2, designation)
-                unit_item = QTableWidgetItem(format_unit(unit) if editable else "")
-                unit_item.setData(UNIT_ROLE, unit)
-                unit_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                unit_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                unit_item.setBackground(row_bg)
-                self.table.setItem(row, 3, unit_item)
+                if stage_mark:
+                    self.table.setSpan(row, 0, 1, DATA_COLUMN)
+                    label_item = QTableWidgetItem(STAGE_MARK_LABEL)
+                    label_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    label_item.setData(PARAM_ROLE, param.get("key"))
+                    label_item.setData(KIND_ROLE, "param")
+                    label_item.setBackground(row_bg)
+                    label_item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                    self.table.setItem(row, 0, label_item)
+                    self.table.setRowHeight(row, 32)
+                else:
+                    number_item = QTableWidgetItem(str(number) if editable else "")
+                    number_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    number_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    number_item.setBackground(row_bg)
+                    self.table.setItem(row, 0, number_item)
+                    name = QTableWidgetItem(("    " * int(param.get("indent") or 0)) + parameter_display_label(param))
+                    name.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    name.setData(PARAM_ROLE, param.get("key"))
+                    name.setData(KIND_ROLE, "param")
+                    name.setBackground(row_bg)
+                    self.table.setItem(row, 1, name)
+                    designation = QTableWidgetItem(parameter_designation(param))
+                    designation.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    designation.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    designation.setBackground(row_bg)
+                    self.table.setItem(row, 2, designation)
+                    unit_item = QTableWidgetItem(format_unit(unit) if editable else "")
+                    unit_item.setData(UNIT_ROLE, unit)
+                    unit_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    unit_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    unit_item.setBackground(row_bg)
+                    self.table.setItem(row, 3, unit_item)
                 for col_index, column in enumerate(columns):
                     cell = self._cells.get(f"{param.get('key')}:{column.get('key')}")
                     text = (cell or {}).get("display") or (cell or {}).get("draft_value") or (cell or {}).get("value") or ""
-                    item = QTableWidgetItem(str(text))
+                    item = QTableWidgetItem("" if stage_mark and is_stage_column(column) else str(text))
                     flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-                    editable = (
-                        param.get("row_kind") == "editable"
+                    cell_editable = (
+                        editable
                         and not (cell or {}).get("locked")
                         and not (cell or {}).get("unified")
                         and not self._view_only()
                     )
-                    if editable:
+                    if cell_editable:
                         flags |= Qt.ItemFlag.ItemIsEditable
                     item.setFlags(flags)
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1046,6 +1150,8 @@ class TablePage(QWidget):
                     item.setData(COLUMN_ROLE, column.get("key"))
                     item.setData(OPTIONS_ROLE, (cell or {}).get("options") or param.get("options") or [])
                     item.setData(KIND_ROLE, "cell")
+                    if stage_mark:
+                        item.setData(STAGE_VALUE_ROLE, str(text))
                     color = _status_color(
                         cell,
                         param.get("row_kind") or "editable",
@@ -1053,8 +1159,19 @@ class TablePage(QWidget):
                     )
                     if color:
                         item.setBackground(QBrush(color))
+                    elif stage_mark:
+                        item.setBackground(row_bg)
                     self._decorate_cell_item(item, cell)
                     self.table.setItem(row, DATA_COLUMN + col_index, item)
+                    if stage_mark and is_stage_column(column):
+                        editor = StageMarkEditor(self.table)
+                        editor.set_value(str(text))
+                        editor.set_writable(self._sheet_writable())
+                        editor.value_changed.connect(
+                            lambda value, p=param.get("key"), c=column.get("key"): self._stage_mark_changed(p, c, value)
+                        )
+                        self.table.setCellWidget(row, DATA_COLUMN + col_index, editor)
+            self._refresh_stage_mark_digits()
             self.table.resizeColumnsToContents()
             header = self.table.horizontalHeader()
             header.resizeSection(0, self._number_column_width())
@@ -1073,6 +1190,107 @@ class TablePage(QWidget):
         finally:
             self.table.blockSignals(False)
             self._rebuilding = False
+
+    def _refresh_data_cells(self) -> None:
+        catalog = self.catalog or {}
+        columns = catalog.get("columns") or []
+        parameters = self._shown_parameters or []
+        if self.table.rowCount() != len(parameters) or self.table.columnCount() != DATA_COLUMN + len(columns):
+            self._rebuild_table()
+            return
+        self._rebuilding = True
+        self.table.blockSignals(True)
+        try:
+            show_changes = self._show_change_highlight()
+            view_only = self._view_only()
+            for row, param in enumerate(parameters):
+                row_kind = param.get("row_kind") or "editable"
+                base = QBrush(QColor(SECTION_BG if row_kind != "editable" else PARAM_BG))
+                for col_index, column in enumerate(columns):
+                    item = self.table.item(row, DATA_COLUMN + col_index)
+                    if item is None:
+                        continue
+                    cell = self._cells.get(f"{param.get('key')}:{column.get('key')}")
+                    text = (cell or {}).get("display") or (cell or {}).get("draft_value") or (cell or {}).get("value") or ""
+                    widget = self.table.cellWidget(row, DATA_COLUMN + col_index)
+                    if isinstance(widget, StageMarkEditor):
+                        item.setText("")
+                        item.setData(STAGE_VALUE_ROLE, str(text))
+                        widget.set_value(str(text))
+                        widget.set_writable(self._sheet_writable())
+                    else:
+                        item.setText(str(text))
+                    flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                    editable = (
+                        row_kind == "editable"
+                        and not (cell or {}).get("locked")
+                        and not (cell or {}).get("unified")
+                        and not view_only
+                    )
+                    if editable:
+                        flags |= Qt.ItemFlag.ItemIsEditable
+                    item.setFlags(flags)
+                    item.setData(OPTIONS_ROLE, (cell or {}).get("options") or param.get("options") or [])
+                    color = _status_color(cell, row_kind, show_changes=show_changes)
+                    item.setBackground(QBrush(color) if color else base)
+                    self._decorate_cell_item(item, cell)
+            if self._selected:
+                self._apply_highlight(*self._selected)
+        finally:
+            self.table.blockSignals(False)
+            self._rebuilding = False
+        self._refresh_stage_mark_digits()
+
+    def _stage_mark_changed(self, parameter_key: str | None, column_key: str | None, value: str) -> None:
+        if self._rebuilding or not parameter_key or not column_key:
+            return
+        if not self._sheet_writable():
+            return
+        current = self._cells.get(f"{parameter_key}:{column_key}") or {}
+        previous = current.get("display") or current.get("draft_value") or current.get("value") or ""
+        if value == previous:
+            return
+        item_row = next((i for i, item in enumerate(self._shown_parameters) if item.get("key") == parameter_key), -1)
+        columns = (self.catalog or {}).get("columns") or []
+        item_col = next((i for i, item in enumerate(columns) if item.get("key") == column_key), -1)
+        if item_row >= 0 and item_col >= 0:
+            item = self.table.item(item_row, DATA_COLUMN + item_col)
+            if item is not None:
+                item.setText("")
+                item.setData(STAGE_VALUE_ROLE, value)
+        self.confirm_requested.emit(parameter_key, column_key, value, STAGE_MARK_COMMENT, current.get("hyperlink"))
+        self._refresh_stage_mark_digits()
+
+    def _set_stage_mark_writable(self, writable: bool) -> None:
+        for row in range(self.table.rowCount()):
+            for col in range(DATA_COLUMN, self.table.columnCount()):
+                widget = self.table.cellWidget(row, col)
+                if isinstance(widget, StageMarkEditor):
+                    widget.set_writable(writable and self._sheet_writable())
+
+    def _refresh_stage_mark_digits(self) -> None:
+        marks: dict[str, str] = {}
+        row = next((i for i, item in enumerate(self._shown_parameters) if is_stage_mark_param(item)), -1)
+        if row < 0:
+            return
+        for col in range(DATA_COLUMN, self.table.columnCount()):
+            widget = self.table.cellWidget(row, col)
+            item = self.table.item(row, col)
+            key = item.data(COLUMN_ROLE) if item is not None else None
+            if not key:
+                continue
+            if isinstance(widget, StageMarkEditor):
+                marks[str(key)] = widget.value()
+            elif item is not None:
+                marks[str(key)] = item.text()
+        for col in range(DATA_COLUMN, self.table.columnCount()):
+            widget = self.table.cellWidget(row, col)
+            item = self.table.item(row, col)
+            if not isinstance(widget, StageMarkEditor) or item is None:
+                continue
+            key = str(item.data(COLUMN_ROLE) or "")
+            base = widget._base()
+            widget.set_taken_digits(used_digits_for_base(base, marks, key))
 
     def _keys_at(self, row: int, column: int) -> tuple[str, str] | None:
         item = self.table.item(row, column)
@@ -1094,18 +1312,20 @@ class TablePage(QWidget):
         self._selected = (parameter_key, column_key)
         self._apply_highlight(parameter_key, column_key)
         cell = self._cells.get(f"{parameter_key}:{column_key}") or {}
-        self.link_edit.blockSignals(True)
-        self.link_edit.setText(cell.get("hyperlink") or "")
-        self.link_edit.blockSignals(False)
-        self._show_cell_link(cell)
+        editing = self.table_mode == "edit" and self.can_write and not self._view_only()
+        locked = bool(cell.get("locked") or cell.get("unified") or self._view_only())
+        self.value_edit.blockSignals(True)
+        self.value_edit.setText(self._cell_value(parameter_key, column_key))
+        self.value_edit.blockSignals(False)
+        self.value_edit.setEnabled(editing and not locked)
+        self.link_view.hide()
         param = next((item for item in (self.catalog or {}).get("parameters") or [] if item.get("key") == parameter_key), None)
         col = next((item for item in (self.catalog or {}).get("columns") or [] if item.get("key") == column_key), None)
         unit = format_unit((param or {}).get("unit") or "")
         label = parameter_display_label(param or {})
         self.cell_caption.setText(f"{label}{', ' + unit if unit else ''} / ступень {(col or {}).get('label') or ''}")
         self.history_empty.hide()
-        editing = self.table_mode == "edit" and self.can_write and not self._view_only()
-        self.edit_row.setVisible(editing and not self._compare_view)
+        self.edit_row.setVisible(editing and not self._compare_view and not is_stage_mark_param(param))
         if self._compare_view:
             self.view_hint.setText("Только просмотр. История выбранной ячейки — в таблице справа.")
             self.view_hint.show()
@@ -1223,13 +1443,15 @@ class TablePage(QWidget):
         column = item.data(COLUMN_ROLE)
         if not param or not column:
             return
+        param_row = next((item for item in self._shown_parameters if item.get("key") == param), None)
+        if is_stage_mark_param(param_row):
+            return
         current = self._cells.get(f"{param}:{column}") or {}
         text = item.text()
         previous = current.get("display") or current.get("draft_value") or current.get("value") or ""
-        hyperlink = self.link_edit.text().strip() or None
-        if text == previous and hyperlink == (current.get("hyperlink") or None):
+        if text == previous:
             return
-        self.draft_requested.emit(str(param), str(column), text, hyperlink)
+        self.draft_requested.emit(str(param), str(column), text, current.get("hyperlink"))
 
     def _copy_grid(self) -> QTableWidget:
         focus = QApplication.focusWidget()
@@ -1251,8 +1473,7 @@ class TablePage(QWidget):
         for row in range(rows[0], rows[-1] + 1):
             cells: list[str] = []
             for column in range(cols[0], cols[-1] + 1):
-                item = grid.item(row, column)
-                cells.append(item.text() if item else "")
+                cells.append(self._grid_cell_text(grid, row, column))
             lines.append("\t".join(cells))
         return "\n".join(lines)
 
@@ -1321,10 +1542,24 @@ class TablePage(QWidget):
         columns = (self.catalog or {}).get("columns") or []
         row = next((index for index, item in enumerate(parameters) if item.get("key") == parameter_key), -1)
         col = next((index for index, item in enumerate(columns) if item.get("key") == column_key), -1)
-        item = self.table.item(row, DATA_COLUMN + col) if row >= 0 and col >= 0 else None
-        if item:
-            return item.text()
+        if row >= 0 and col >= 0:
+            text = self._grid_cell_text(self.table, row, DATA_COLUMN + col)
+            if text:
+                return text
         return cell.get("display") or cell.get("draft_value") or cell.get("value") or ""
+
+    def _grid_cell_text(self, grid: QTableWidget, row: int, column: int) -> str:
+        if grid is self.table:
+            widget = self.table.cellWidget(row, column)
+            if isinstance(widget, StageMarkEditor):
+                return widget.value()
+        item = grid.item(row, column)
+        if item is None:
+            return ""
+        stored = item.data(STAGE_VALUE_ROLE)
+        if stored:
+            return str(stored)
+        return item.text()
 
     def commit_editor(self) -> None:
         self._commit_editor()
@@ -1364,16 +1599,17 @@ class TablePage(QWidget):
             return
         self._commit_editor()
         param, column = self._selected
-        comment = self.comment_edit.text().strip() or self.cell_comment.toPlainText().strip()
+        comment = self.comment_edit.text().strip()
         if not comment:
-            self._start_draft_save(param, column)
+            self._set_history_visible(True)
+            self.comment_edit.setFocus()
             return
         self.confirm_requested.emit(
             param,
             column,
-            self._cell_value(param, column),
+            self.value_edit.text() if self.value_edit.isVisible() else self._cell_value(param, column),
             comment,
-            self.link_edit.text().strip() or None,
+            self._current_hyperlink(param, column),
         )
         self.comment_edit.clear()
         self.cell_comment.clear()
@@ -1446,7 +1682,8 @@ class TablePage(QWidget):
 
     def _delete_parameter(self) -> None:
         key = self._param_key()
-        if key:
+        param = next((item for item in (self.catalog or {}).get("parameters") or [] if item.get("key") == key), None)
+        if key and not is_stage_mark_param(param):
             self.delete_parameter_requested.emit(key)
 
     def _column_picked(self) -> None:
@@ -1522,7 +1759,6 @@ class TablePage(QWidget):
             delete.setEnabled(writable)
         add = menu.addAction("Добавить столбец…", self._prompt_add_column)
         add.setEnabled(writable)
-        self._add_clear_highlight_action(menu)
         menu.exec(global_pos)
 
     def _rename_header_column(self, key: str) -> None:
@@ -1582,15 +1818,23 @@ class TablePage(QWidget):
         self.link_view.setText(f'Ссылка: <a href="{safe}">{safe}</a>')
         self.link_view.show()
 
-    def _save_link_draft(self) -> None:
+    def _current_hyperlink(self, parameter_key: str, column_key: str) -> str | None:
+        cell = self._cells.get(f"{parameter_key}:{column_key}") or {}
+        url = str(cell.get("hyperlink") or "").strip()
+        return url or None
+
+    def _save_value_draft(self) -> None:
         if not self._selected or self.table_mode != "edit" or not self._sheet_writable():
             return
         param, column = self._selected
         cell = self._cells.get(f"{param}:{column}") or {}
-        hyperlink = self.link_edit.text().strip() or None
-        if hyperlink == (cell.get("hyperlink") or None):
+        if cell.get("locked") or cell.get("unified"):
             return
-        self.draft_requested.emit(param, column, self._cell_value(param, column), hyperlink)
+        text = self.value_edit.text()
+        previous = cell.get("display") or cell.get("draft_value") or cell.get("value") or ""
+        if text == previous:
+            return
+        self.draft_requested.emit(param, column, text, cell.get("hyperlink"))
 
     def _edit_hyperlink(self, parameter_key: str, column_key: str) -> None:
         if not self._sheet_writable():
@@ -1742,7 +1986,6 @@ class TablePage(QWidget):
                 menu.addAction("Скрыть историю", lambda: self._set_history_visible(False))
             else:
                 menu.addAction("Показать историю", lambda: self._set_history_visible(True))
-            self._add_clear_highlight_action(menu)
             menu.exec(global_pos)
             return
         param, col_key = keys
@@ -1772,7 +2015,6 @@ class TablePage(QWidget):
         save_act.setEnabled(self._can_save_draft(param, col_key) and not self.busy)
         all_act = menu.addAction("Сохранить все черновики", lambda: self.save_all_drafts_requested.emit())
         all_act.setEnabled(self._has_drafts() and self.can_write)
-        self._add_clear_highlight_action(menu)
         menu.exec(global_pos)
 
     def _show_history_for(self, parameter_key: str, column_key: str) -> None:
@@ -1799,13 +2041,11 @@ class TablePage(QWidget):
         self._commit_editor()
         self.set_mode("edit")
         self._select_keys(parameter_key, column_key)
-        self._draft_save_target = (parameter_key, column_key)
+        self._draft_save_target = None
         self._set_history_visible(True)
-        self.comment_label.setText("Комментарий для сохранения черновика")
-        self.add_comment_btn.setText("Сохранить черновик")
-        self.comment_box.show()
-        self.cell_comment.clear()
-        self.cell_comment.setFocus()
+        self.comment_box.hide()
+        self.comment_edit.setFocus()
+        self.comment_edit.selectAll()
 
     def _cancel_comment(self) -> None:
         self._draft_save_target = None
@@ -1825,7 +2065,7 @@ class TablePage(QWidget):
                 column,
                 self._cell_value(param, column),
                 text,
-                self.link_edit.text().strip() or None,
+                self._current_hyperlink(param, column),
             )
             self._cancel_comment()
             self.comment_edit.clear()

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 CombineMode = Literal["and", "or"]
+_EMPTY_MARKERS = {"", "—", "–", "-", "−", "none", "null"}
 
 
 def combine_compare_targets(
@@ -34,5 +36,30 @@ def combine_compare_targets(
     return [sheet_id for sheet_id in ordered_ids if sheet_id in want]
 
 
+def compare_text(value: str | None) -> str:
+    text = str(value or "").replace("\xa0", " ").strip()
+    if text.casefold() in _EMPTY_MARKERS:
+        return ""
+    return text
+
+
+def _as_decimal(value: str) -> Decimal | None:
+    raw = value.replace(" ", "").replace(",", ".")
+    if raw.count(".") > 1:
+        return None
+    try:
+        return Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return None
+
+
 def values_differ(left: str | None, right: str | None) -> bool:
-    return (left or "") != (right or "")
+    first = compare_text(left)
+    second = compare_text(right)
+    if first == second:
+        return False
+    left_number = _as_decimal(first)
+    right_number = _as_decimal(second)
+    if left_number is not None and right_number is not None:
+        return left_number != right_number
+    return True

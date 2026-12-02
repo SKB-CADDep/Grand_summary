@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm import Session, object_session, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from backend.models import Cell, CellChange, Notification, ObjectItem, TriangleSheet, Version, Workbook
@@ -15,8 +15,15 @@ from src.issued_kinds import issued_kind_label, normalize_issued_kind
 from src.services.decimals import normalize_decimal_commas
 from src.services.journal import add_audit
 from src.services.rules import all_lock_keys, matching_rules, options_for
+from src.services.stage_marks import (
+    STAGE_MARK_KEY,
+    ensure_stage_mark_row,
+    is_stage_column,
+    is_stage_mark_param,
+    normalize_stage_mark,
+)
 from src.services.notification_settings import recipients_for_cell_change
-from src.services.sheet_compare import combine_compare_targets, values_differ
+from src.services.sheet_compare import combine_compare_targets, compare_text, values_differ
 
 
 PRIMARY_ORIGIN_COMMENT = "Данные из основного листа"
@@ -218,7 +225,7 @@ def workbook_columns(workbook: Workbook) -> list[dict]:
 def workbook_parameters(workbook: Workbook | None = None) -> list[dict]:
     items = [dict(item) for item in parameters()]
     if workbook is None:
-        return items
+        return ensure_stage_mark_row(items)
     deleted = deleted_parameter_keys(workbook)
     overrides = parameter_overrides(workbook)
     result: list[dict] = []
@@ -232,11 +239,15 @@ def workbook_parameters(workbook: Workbook | None = None) -> list[dict]:
     for extra in extra_parameters(workbook):
         if extra.get("key") in deleted:
             continue
+        if extra.get("key") == STAGE_MARK_KEY:
+            continue
         row = dict(extra)
         patch = overrides.get(row["key"]) or {}
         if patch:
             row.update({key: value for key, value in patch.items() if value is not None})
         result.append(row)
+    result = [item for item in result if item.get("key") != STAGE_MARK_KEY]
+    result = ensure_stage_mark_row(result)
     result.sort(key=lambda item: (item.get("order", 0), item.get("key", "")))
     return result
 
@@ -261,7 +272,7 @@ def editable_keys(workbook: Workbook) -> set[str]:
     return {item["key"] for item in workbook_parameters(workbook) if item.get("row_kind") == "editable"}
 
 
-def cell_to_dict(cell: Cell, workbook: Workbook | None = None) -> dict:
+def cell_to_dict(cell: Cell, workbook: Workbook | None = None, *, include_options: bool = True) -> dict:
     locked = bool(cell.locked)
     param_key = cell.parameter_key
     return {
@@ -277,9 +288,10 @@ def cell_to_dict(cell: Cell, workbook: Workbook | None = None) -> dict:
         "excel_highlight": bool(cell.excel_highlight),
         "compare_highlight": False,
         "compare_against": [],
+        "compare_history": [],
         "updated_at": _iso(cell.updated_at),
         "updated_by": cell.updated_by,
-        "options": options_for(param_key),
+        "options": options_for(param_key) if include_options else [],
         "last_change_id": getattr(cell, "last_change_id", None),
     }
 
@@ -1104,10 +1116,14 @@ def _ensure_editable(
     allow_unified: bool = False,
 ) -> None:
     param = resolve_parameter(workbook, parameter_key)
-    if not param or param.get("row_kind") not in {"editable"}:
+    if not param or param.get("row_kind") not in {"editable", "stage_mark"}:
         raise ValueError("Ячейка недоступна для редактирования")
-    if column_key not in {item["key"] for item in workbook_columns(workbook)}:
+    columns = workbook_columns(workbook)
+    column = next((item for item in columns if item["key"] == column_key), None)
+    if column is None:
         raise ValueError("Неизвестная колонка")
+    if is_stage_mark_param(param) and not is_stage_column(column):
+        raise ValueError("Обозначение задаётся только для ступеней")
     if cell and cell.locked:
         raise ValueError("Ячейка заблокирована правилом унификации")
     if cell and cell.unified and not allow_unified:
@@ -1172,7 +1188,8 @@ def set_draft(
     _ensure_editable(workbook, parameter_key, column_key, cell)
     _check_sheet_conflict(workbook, cell, expected_updated_at)
     if value is not None:
-        value = normalize_decimal_commas(value)
+        param = resolve_parameter(workbook, parameter_key)
+        value = normalize_stage_mark(value) if is_stage_mark_param(param) else normalize_decimal_commas(value)
     next_status = _saved_cell_status(session, cell) if (value or "") == (cell.value or "") else "draft"
     updates = {
         "draft_value": None if next_status != "draft" else value,
@@ -1258,7 +1275,10 @@ def confirm_cell(
     new_value = value if value is not None else cell.draft_value
     if new_value is None:
         raise ValueError("Нет значения для сохранения")
-    new_value = normalize_decimal_commas(new_value)
+    param = resolve_parameter(workbook, parameter_key)
+    new_value = (
+        normalize_stage_mark(new_value) if is_stage_mark_param(param) else normalize_decimal_commas(new_value)
+    )
     old_value = cell.value
     previous_author = cell.updated_by
     _ensure_primary_origin(session, workbook, cell)
@@ -1473,9 +1493,117 @@ def _history_cell(session: Session, workbook: Workbook, parameter_key: str, colu
 
 def cell_history(session: Session, workbook: Workbook, parameter_key: str, column_key: str) -> list[CellChange]:
     cell = _history_cell(session, workbook, parameter_key, column_key)
-    if not cell:
-        return []
-    return sorted(cell.changes, key=lambda item: item.created_at)
+    changes = list(cell.changes) if cell is not None else []
+    if not changes:
+        primary = primary_sheet(workbook)
+        if primary.id != workbook.id:
+            inherited = _history_cell(session, primary, parameter_key, column_key)
+            if inherited is not None:
+                changes = list(inherited.changes)
+    return sorted(changes, key=lambda item: item.created_at)
+
+
+def _own_changes_by_workbook(
+    session: Session, sheets: list[Workbook], parameter_key: str, column_key: str
+) -> dict[str, list[CellChange]]:
+    ids = [sheet.id for sheet in sheets]
+    if not ids:
+        return {}
+    cells = (
+        session.query(Cell)
+        .options(selectinload(Cell.changes))
+        .filter(
+            Cell.workbook_id.in_(ids),
+            Cell.parameter_key == parameter_key,
+            Cell.column_key == column_key,
+        )
+        .all()
+    )
+    return {
+        cell.workbook_id: sorted(cell.changes, key=lambda item: item.created_at)
+        for cell in cells
+    }
+
+
+def _excel_comment_sheet_name(comment: str) -> str | None:
+    text = comment or ""
+    if not text.startswith(EXCEL_SHEET_COMMENT_PREFIX):
+        return None
+    name = text[len(EXCEL_SHEET_COMMENT_PREFIX) :]
+    return name[:-1] if name.endswith("»") else name
+
+
+def _change_belongs_to_selected_sheets(change: CellChange, allowed_names: set[str]) -> bool:
+    sheet_name = _excel_comment_sheet_name(change.comment or "")
+    if sheet_name is None:
+        return True
+    return sheet_name in allowed_names
+
+
+def _history_row(change: CellChange, sheet_name: str = "") -> dict:
+    comment = change.comment or ""
+    if sheet_name and sheet_name not in comment:
+        comment = f"{comment} ({sheet_name})".strip() if comment else f"Вкладка «{sheet_name}»"
+    return {
+        "id": change.id,
+        "author": change.author,
+        "created_at": _iso(change.created_at),
+        "old_value": change.old_value,
+        "new_value": change.new_value,
+        "comment": comment,
+    }
+
+
+def _sheet_value_row(workbook: Workbook, value: str | None) -> dict:
+    stamp = workbook.updated_at or workbook.created_at
+    return {
+        "id": f"sheet:{workbook.id}",
+        "author": "",
+        "created_at": _iso(stamp),
+        "old_value": None,
+        "new_value": value,
+        "comment": f"Значение на вкладке «{workbook.sheet_name}»",
+    }
+
+
+def _merged_compare_history(
+    session: Session,
+    source: Workbook,
+    targets: list[Workbook],
+    parameter_key: str,
+    column_key: str,
+    current_value: str | None,
+    against: list[dict],
+) -> list[dict]:
+    selected = (source, *targets)
+    allowed_names = {source.sheet_name, *(sheet.sheet_name for sheet in targets)}
+    own = _own_changes_by_workbook(session, list(selected), parameter_key, column_key)
+    rows: list[dict] = []
+    seen: set[tuple] = set()
+    for sheet in selected:
+        for change in own.get(sheet.id) or []:
+            if not _change_belongs_to_selected_sheets(change, allowed_names):
+                continue
+            marker = (change.created_at, change.author, change.old_value, change.new_value, change.comment)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            rows.append(_history_row(change, sheet.sheet_name))
+    if against:
+        rows.append(_sheet_value_row(source, current_value))
+        for item in against:
+            rows.append(
+                {
+                    "id": f"sheet:{item['sheet_id']}",
+                    "author": "",
+                    "created_at": _iso(source.updated_at or source.created_at),
+                    "old_value": current_value,
+                    "new_value": item.get("value"),
+                    "comment": f"Отличие от вкладки «{item.get('sheet_name') or ''}»",
+                }
+            )
+    rows.sort(key=lambda item: item.get("created_at") or "")
+    return rows
 
 
 def _cell_compare_value(workbook: Workbook, parameter_key: str, column_key: str) -> str | None:
@@ -1550,6 +1678,15 @@ def compare_cell_across_sheets(
         "targets": rows,
         "differs_any": any(item["differs"] for item in rows),
         "differs_all": bool(rows) and all(item["differs"] for item in rows),
+        "compare_history": _merged_compare_history(
+            session,
+            workbook,
+            targets,
+            parameter_key,
+            column_key,
+            current_value,
+            [item for item in rows if item["differs"]],
+        ),
     }
 
 
@@ -1570,15 +1707,17 @@ def compare_sheet_across_sheets(
     keys = set(current_map)
     for _sheet, values in target_maps:
         keys.update(values)
-    payload = workbook_payload(session, workbook)
+    payload = workbook_payload(session, workbook, compact=False, include_options=False)
     by_key = {(cell["parameter_key"], cell["column_key"]): dict(cell) for cell in payload["cells"]}
     changed = 0
     for key in keys:
         parameter_key, column_key = key
         current_value = current_map.get(key)
         against = []
+        others = []
         for sheet, values in target_maps:
             other = values.get(key)
+            others.append(other)
             if values_differ(current_value, other):
                 against.append(
                     {
@@ -1588,6 +1727,14 @@ def compare_sheet_across_sheets(
                         "differs": True,
                     }
                 )
+        if not against and not compare_text(current_value) and not any(compare_text(item) for item in others):
+            if key in by_key:
+                cell = by_key[key]
+                cell["excel_highlight"] = False
+                cell["compare_highlight"] = False
+                cell["compare_against"] = []
+                cell["compare_history"] = []
+            continue
         cell = by_key.get(key) or {
             "parameter_key": parameter_key,
             "column_key": column_key,
@@ -1600,12 +1747,13 @@ def compare_sheet_across_sheets(
             "unified": False,
             "updated_at": None,
             "updated_by": None,
-            "options": options_for(parameter_key),
+            "options": [],
             "last_change_id": None,
         }
         cell["excel_highlight"] = False
         cell["compare_highlight"] = bool(against)
         cell["compare_against"] = against
+        cell["compare_history"] = []
         if against:
             changed += 1
         by_key[key] = cell
@@ -1840,6 +1988,8 @@ def update_parameter_row(
     previous = resolve_parameter(workbook, key)
     if previous is None:
         raise ValueError("Параметр не найден")
+    if is_stage_mark_param(previous):
+        raise ValueError("Строку структурных обозначений нельзя изменить")
     patch: dict = {}
     if label is not None:
         patch["label"] = label.strip()
@@ -1883,6 +2033,8 @@ def delete_parameter_row(session: Session, workbook: Workbook, key: str, usernam
     previous = resolve_parameter(workbook, key)
     if previous is None:
         raise ValueError("Параметр не найден")
+    if is_stage_mark_param(previous):
+        raise ValueError("Строку структурных обозначений нельзя удалить")
     extras = [item for item in extra_parameters(workbook) if item["key"] != key]
     if len(extras) != len(extra_parameters(workbook)):
         _save_json(workbook, "extra_parameters_json", extras)
@@ -2029,8 +2181,11 @@ def mark_notification_read(session: Session, note_id: str, username: str) -> Not
     return note
 
 
-def workbook_payload(session: Session, workbook: Workbook) -> dict:
-    compact_sheet(session, workbook)
+def workbook_payload(
+    session: Session, workbook: Workbook, *, compact: bool = True, include_options: bool = True
+) -> dict:
+    if compact:
+        compact_sheet(session, workbook)
     obj = workbook.object
     unsaved = unsaved_cells(session, workbook)
     return {
@@ -2058,7 +2213,10 @@ def workbook_payload(session: Session, workbook: Workbook) -> dict:
         "issued_kind": normalize_issued_kind(getattr(workbook, "issued_kind", None), bool(workbook.is_issued)),
         "is_base": bool(workbook.is_base),
         "show_change_highlight": bool(workbook.show_change_highlight),
-        "cells": [cell_to_dict(cell, workbook) for cell in effective_cells(workbook)],
+        "cells": [
+            cell_to_dict(cell, workbook, include_options=include_options)
+            for cell in effective_cells(workbook)
+        ],
         "unsaved_count": len(unsaved),
         "report_notes": report_notes(workbook),
     }
