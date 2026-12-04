@@ -66,6 +66,7 @@ def copy_sheet(
         parameter_overrides_json=source.parameter_overrides_json,
         deleted_parameters_json=source.deleted_parameters_json,
         report_notes_json=getattr(source, "report_notes_json", None) or "[]",
+        report_layout_json=getattr(source, "report_layout_json", None) or "{}",
     )
     session.add(clone)
     session.flush()
@@ -420,5 +421,6 @@ def _append_period_history(
             old_value=old_value or None,
             new_value=new_value or None,
             comment=workbook_service.excel_sheet_comment(sheet_name),
+            user_journal=False,
         )
     )

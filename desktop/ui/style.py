@@ -214,11 +214,20 @@ QFrame#parameter-tree-combo {
   background: #ffffff;
   border: 1px solid #d9e3f0;
   border-radius: 8px;
+  min-height: 22px;
+  padding: 0;
 }
-QFrame#parameter-tree-combo QLabel {
+QFrame#parameter-tree-combo QLabel#parameter-tree-combo-label {
   background: transparent;
   color: #263238;
-  padding: 6px 4px 6px 10px;
+  padding: 8px 10px;
+}
+QFrame#parameter-tree-combo QLabel#parameter-tree-combo-arrow {
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  min-width: 22px;
+  max-width: 22px;
 }
 QFrame#parameter-tree-combo:disabled {
   background: #f3f6fa;
@@ -260,6 +269,14 @@ QTableWidget#triangle-grid-header QHeaderView::section {
 QTableWidget#report-sheet {
   background: #ffffff;
   gridline-color: #d9e3f0;
+}
+QTableWidget#report-sheet QHeaderView::section,
+QTableWidget#report-sheet QHeaderView::section:horizontal,
+QTableWidget#report-sheet QHeaderView::section:selected,
+QTableWidget#report-sheet QHeaderView::section:checked,
+QTableWidget#report-sheet QHeaderView::section:pressed {
+  background: #eef5fb;
+  color: #263238;
 }
 QPushButton[modeBtn="true"] {
   width: 38px;

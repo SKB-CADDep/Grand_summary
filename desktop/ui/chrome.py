@@ -28,6 +28,12 @@ class MenuBar(QFrame):
     notes_requested = pyqtSignal()
     undo_requested = pyqtSignal()
     redo_requested = pyqtSignal()
+    save_project_requested = pyqtSignal()
+    import_workbook_requested = pyqtSignal()
+    export_current_requested = pyqtSignal()
+    export_all_requested = pyqtSignal()
+    compose_report_requested = pyqtSignal()
+    edit_structure_requested = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -42,6 +48,18 @@ class MenuBar(QFrame):
         self.file_menu = QMenu(self)
         self.file_menu.addAction("Обновить", self.refresh_requested.emit)
         self.file_btn.setMenu(self.file_menu)
+
+        self.project_btn = self._menu_btn("Работа с проектом")
+        self.project_btn.setObjectName("guide-add-param")
+        self.project_menu = QMenu(self)
+        self.save_project_action = self.project_menu.addAction("Сохранить проект", self.save_project_requested.emit)
+        self.import_workbook_action = self.project_menu.addAction("Импортировать", self.import_workbook_requested.emit)
+        self.export_sheet_action = self.project_menu.addAction("Выгрузить лист", self.export_current_requested.emit)
+        self.export_all_action = self.project_menu.addAction("Выгрузить все листы", self.export_all_requested.emit)
+        self.compose_report_action = self.project_menu.addAction("Составить отчет", self.compose_report_requested.emit)
+        self.edit_structure_action = self.project_menu.addAction("Редактировать структуру", self.edit_structure_requested.emit)
+        self.project_btn.setMenu(self.project_menu)
+        self.set_project_actions(has_book=False, can_write=False, busy=False, can_edit_structure=False)
 
         self.undo_btn = self._history_btn(undo_icon(), "Отменить", "Отменить (Ctrl+Z)")
         self.undo_btn.setObjectName("guide-undo")
@@ -82,6 +100,7 @@ class MenuBar(QFrame):
 
         for widget in (
             self.file_btn,
+            self.project_btn,
             self.undo_btn,
             self.redo_btn,
             self.journal_btn,
@@ -147,6 +166,23 @@ class MenuBar(QFrame):
         self.notes_btn.style().unpolish(self.notes_btn)
         self.notes_btn.style().polish(self.notes_btn)
         self.notes_btn.update()
+
+    def set_project_actions(
+        self,
+        *,
+        has_book: bool,
+        can_write: bool,
+        busy: bool,
+        can_edit_structure: bool,
+    ) -> None:
+        writable = bool(can_write and not busy and has_book)
+        ready = bool(has_book and not busy)
+        self.save_project_action.setEnabled(writable)
+        self.import_workbook_action.setEnabled(writable)
+        self.export_sheet_action.setEnabled(ready)
+        self.export_all_action.setEnabled(ready)
+        self.compose_report_action.setEnabled(ready)
+        self.edit_structure_action.setEnabled(bool(can_edit_structure))
 
     def set_history_actions(self, can_undo: bool, can_redo: bool, undo_tip: str, redo_tip: str) -> None:
         self.undo_btn.setEnabled(can_undo)

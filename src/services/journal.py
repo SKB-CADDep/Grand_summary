@@ -23,7 +23,24 @@ ACTION_LABELS = {
     "project_saved": "Проект сохранён",
     "version": "Версия",
     "version_issued": "Версия выдана",
-    "report": "Сводка",
+    "sheet_issued": "Лист выдан",
+    "sheet_issue_cleared": "Снята выдача",
+    "sheet_base_assigned": "Базовый лист",
+    "workbook_started": "Работа начата",
+    "report": "Отчёт",
+}
+
+OBJECT_SUMMARY_ACTIONS = {
+    "workbook_started",
+    "version_issued",
+    "sheet_issued",
+    "sheet_issue_cleared",
+    "sheet_base_assigned",
+    "report",
+    "imported",
+    "triangle_sync",
+    "project_saved",
+    "primary_sheet_changed",
 }
 
 HEADER_RE = re.compile(
@@ -97,6 +114,33 @@ def parse_changelog(text: str | None = None) -> list[dict]:
     return releases
 
 
+def recent_object_summary(session: Session, object_id: str, limit: int = 3) -> str:
+    events = (
+        session.query(AuditEvent)
+        .filter(AuditEvent.object_id == object_id)
+        .order_by(AuditEvent.created_at.desc())
+        .limit(40)
+        .all()
+    )
+    lines: list[str] = []
+    for event in events:
+        if event.action not in OBJECT_SUMMARY_ACTIONS:
+            continue
+        text = (event.summary or ACTION_LABELS.get(event.action) or event.action).strip().rstrip(".")
+        if not text:
+            continue
+        stamp = ""
+        if event.created_at:
+            moment = event.created_at
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+            stamp = moment.astimezone().strftime("%d.%m")
+        lines.append(f"{stamp}: {text}" if stamp else text)
+        if len(lines) >= limit:
+            break
+    return "; ".join(lines)
+
+
 def _object_name(obj: ObjectItem | None) -> str:
     return obj.name if obj else ""
 
@@ -134,6 +178,8 @@ def list_user_journal(session: Session, workbook_id: str | None = None) -> list[
     if workbook_id:
         query = query.filter(AuditEvent.workbook_id == workbook_id)
     for event in query.all():
+        if event.action in {"imported"}:
+            continue
         obj = session.get(ObjectItem, event.object_id) if event.object_id else None
         rows.append(
             {

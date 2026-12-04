@@ -4,6 +4,7 @@ from PyQt6.QtCore import QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QFrame,
     QHeaderView,
     QTableWidget,
     QTableWidgetItem,
@@ -100,6 +101,7 @@ class FrozenSheetTable(QTableWidget):
         self._hide_row_numbers(self.frozen)
         self.frozen.setCornerButtonEnabled(False)
         self.frozen.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.frozen.setFrameShape(QFrame.Shape.NoFrame)
         self.frozen.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.frozen.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.frozen.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -109,7 +111,8 @@ class FrozenSheetTable(QTableWidget):
         self.frozen.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.frozen.setWordWrap(False)
         self.frozen.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.frozen.horizontalHeader().hide()
+        frozen_header.setSectionsClickable(False)
+        frozen_header.setHighlightSections(False)
         self.frozen.cellClicked.connect(self.frozen_cell_clicked.emit)
         self.frozen.customContextMenuRequested.connect(self._frozen_menu)
         self.viewport().stackUnder(self.frozen)
@@ -186,23 +189,31 @@ class FrozenSheetTable(QTableWidget):
         header = self.horizontalHeader()
         if header.offset() != value:
             header.setOffset(value)
+        frozen_bar = self.frozen.horizontalScrollBar()
+        if frozen_bar.value() != 0:
+            frozen_bar.setValue(0)
+        frozen_header = self.frozen.horizontalHeader()
+        if frozen_header.offset() != 0:
+            frozen_header.setOffset(0)
 
     def _update_frozen_geometry(self) -> None:
         if self.columnCount() < FROZEN_COLUMNS:
             self.frozen.hide()
             return
         self.frozen.show()
-        self.frozen.horizontalHeader().hide()
         header = self.horizontalHeader()
-        header.raise_()
+        frozen_header = self.frozen.horizontalHeader()
+        frozen_header.show()
+        frozen_header.setFixedHeight(header.height())
         width = sum(self.columnWidth(index) for index in range(FROZEN_COLUMNS))
-        top = self.frameWidth() + header.height()
         self.frozen.setGeometry(
             self.frameWidth(),
-            top,
+            self.frameWidth(),
             width,
-            max(0, self.viewport().height()),
+            max(0, header.height() + self.viewport().height()),
         )
+        header.raise_()
+        self.frozen.raise_()
 
     @staticmethod
     def _hide_row_numbers(grid: QTableWidget) -> None:
@@ -241,7 +252,6 @@ class FrozenSheetTable(QTableWidget):
                 self.frozen.setSpan(row, 0, 1, min(span, FROZEN_COLUMNS))
         for col in range(FROZEN_COLUMNS):
             self.frozen.setColumnWidth(col, self.columnWidth(col))
-        self.frozen.horizontalHeader().hide()
         self._lock_header_scrollbars()
         self._sync_header_offset(self.horizontalScrollBar().value())
         self._update_frozen_geometry()

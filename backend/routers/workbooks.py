@@ -28,9 +28,14 @@ from backend.schemas import (
     CellOut,
     CellUnificationRequest,
     ReportCreateRequest,
+    ReportLayoutIn,
     ReportNoteCreateRequest,
     ReportNoteOut,
+    ReportNotesReplaceRequest,
     ReportTableExportRequest,
+    SavedReportCreate,
+    SavedReportOut,
+    SavedReportUpdate,
     SessionRestoreRequest,
     SheetChangeHighlightRequest,
     SheetCreateRequest,
@@ -48,6 +53,7 @@ from src.services.workbooks import CellConflict
 from src.services.journal import add_audit
 from src.services import objects as object_service
 from src.services import reports as report_service
+from src.services import saved_reports as saved_report_service
 from src.services import triangle_import
 from src.services import workbook_export
 from src.services import workbook_import
@@ -438,24 +444,45 @@ def export_report_table(
     workbook_id: str,
     body: ReportTableExportRequest,
     session: Session = Depends(get_db),
-    _username: str = Depends(require_reader),
+    username: str = Depends(require_reader),
 ):
     if not body.selected_parameter_keys or not body.selected_column_keys:
         raise HTTPException(status_code=400, detail="Выберите строки и столбцы для экспорта")
+    output_format = (body.output_format or "docx").strip().casefold()
+    if output_format not in {"docx", "pdf"}:
+        raise HTTPException(status_code=400, detail="Формат отчёта: docx или pdf")
     workbook = _workbook_or_404(session, workbook_id)
     try:
-        content = report_service.build_id_table_docx(
+        builder = report_service.build_id_table_pdf if output_format == "pdf" else report_service.build_id_table_docx
+        content = builder(
             workbook,
             body.selected_parameter_keys,
             body.selected_column_keys,
             body.table_number,
+            body.report_type,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    from src.services.report_generation import APPENDIX_KIND
+
+    kind = APPENDIX_KIND.get((body.report_type or "").strip().casefold(), "ИД")
+    fmt = "PDF" if output_format == "pdf" else "Word"
+    summary = f"Сделан отчёт «{kind}» ({fmt})"
+    add_audit(session, actor=username, action="report", workbook=workbook.parent or workbook, summary=summary)
+    workbook_service.notify_object_watchers(
+        session, workbook.parent or workbook, username, f"{username}: {summary}"
+    )
+    session.commit()
+    if output_format == "pdf":
+        return Response(
+            content=content,
+            media_type="application/pdf",
+            headers={"Content-Disposition": 'attachment; filename="id_tables.pdf"'},
+        )
     return Response(
         content=content,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": f'attachment; filename="id_table_{body.table_number}.docx"'},
+        headers={"Content-Disposition": 'attachment; filename="id_tables.docx"'},
     )
 
 
@@ -487,6 +514,99 @@ def delete_report_note(
         return workbook_service.delete_report_note(session, workbook, note_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/workbooks/{workbook_id}/report-notes", response_model=list[ReportNoteOut])
+def replace_report_notes(
+    workbook_id: str,
+    body: ReportNotesReplaceRequest,
+    session: Session = Depends(get_db),
+    username: str = Depends(require_editor),
+):
+    del username
+    workbook = _workbook_or_404(session, workbook_id)
+    return workbook_service.replace_report_notes(session, workbook, body.notes)
+
+
+@router.put("/workbooks/{workbook_id}/report-layout")
+def put_report_layout(
+    workbook_id: str,
+    body: ReportLayoutIn,
+    session: Session = Depends(get_db),
+    username: str = Depends(require_editor),
+):
+    del username
+    workbook = _workbook_or_404(session, workbook_id)
+    layout = workbook_service.save_report_layout(
+        session, workbook, body.report_type, body.parameter_keys, body.column_keys
+    )
+    session.commit()
+    return layout
+
+
+@router.get("/workbooks/{workbook_id}/saved-reports", response_model=list[SavedReportOut])
+def list_saved_reports(
+    workbook_id: str,
+    session: Session = Depends(get_db),
+    username: str = Depends(require_reader),
+):
+    del username
+    workbook = _workbook_or_404(session, workbook_id)
+    return saved_report_service.list_saved_reports(session, workbook)
+
+
+@router.post("/workbooks/{workbook_id}/saved-reports", response_model=SavedReportOut)
+def create_saved_report(
+    workbook_id: str,
+    body: SavedReportCreate,
+    session: Session = Depends(get_db),
+    username: str = Depends(require_editor),
+):
+    workbook = _workbook_or_404(session, workbook_id)
+    try:
+        payload = saved_report_service.create_saved_report(
+            session,
+            workbook,
+            body.name,
+            body.sheet_id,
+            body.report_type,
+            body.parameter_keys,
+            body.column_keys,
+            body.notes,
+            username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.commit()
+    return payload
+
+
+@router.patch("/workbooks/{workbook_id}/saved-reports/{report_id}", response_model=SavedReportOut)
+def update_saved_report(
+    workbook_id: str,
+    report_id: str,
+    body: SavedReportUpdate,
+    session: Session = Depends(get_db),
+    username: str = Depends(require_editor),
+):
+    del username
+    workbook = _workbook_or_404(session, workbook_id)
+    try:
+        payload = saved_report_service.update_saved_report(
+            session,
+            workbook,
+            report_id,
+            name=body.name,
+            report_type=body.report_type,
+            parameter_keys=body.parameter_keys,
+            column_keys=body.column_keys,
+            notes=body.notes,
+        )
+    except ValueError as exc:
+        status = 404 if "не найден" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    session.commit()
+    return payload
 
 
 @router.post("/workbooks/{workbook_id}/import-excel")
@@ -551,6 +671,15 @@ async def import_excel_sheets(
             session, created, grids, parameters_present, columns_present, username
         )
         imported_excel.close()
+        summary = f"Загружен Excel: {imported_count} значений, листов {len(created)}"
+        add_audit(
+            session,
+            actor=username,
+            action="imported",
+            workbook=root,
+            summary=summary,
+        )
+        workbook_service.notify_object_watchers(session, root, username, f"{username}: {summary}")
         session.flush()
         session.commit()
     except ValueError as exc:
@@ -833,6 +962,7 @@ def session_restore(
         remove_change_ids=body.remove_change_ids,
         clear_keys=[item.model_dump() for item in body.clear_keys],
         add_changes=[item.model_dump() for item in body.add_changes],
+        report_notes=body.report_notes,
     )
     session.refresh(workbook)
     return workbook_service.workbook_payload(session, workbook)

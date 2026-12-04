@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
+    QCheckBox,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -37,6 +38,7 @@ def _format_when(value: object) -> str:
 class ObjectPage(QWidget):
     object_selected = pyqtSignal(str)
     object_open_table_requested = pyqtSignal(str)
+    subscribe_requested = pyqtSignal(str, bool)
     import_parameters_requested = pyqtSignal()
     import_triangle_requested = pyqtSignal()
 
@@ -124,16 +126,43 @@ class ObjectPage(QWidget):
         self.work_hint.setProperty("role", "hint")
         self.work_hint.setWordWrap(True)
         root.addWidget(self.work_hint)
-        self.work_table = QTableWidget(0, 7)
-        self.work_table.setHorizontalHeaderLabels(
-            ["Объект", "Станция", "Турбина", "Листов", "Обновлено", "Кто изменил", "Кто начал"]
-        )
+        self.work_table = QTableWidget(0, 9)
+        headers = [
+            "Объект",
+            "Станция",
+            "Турбина",
+            "Листов",
+            "Обновлено",
+            "Кто изменил",
+            "Кто начал",
+            "Недавно",
+            "Подписаться на уведомления",
+        ]
+        tips = [
+            "Объект со сводкой",
+            "Станция",
+            "Тип турбины",
+            "Число листов в сводке",
+            "Когда последний раз меняли сводку",
+            "Кто последний менял данные",
+            "Кто первым открыл сводку этого объекта",
+            "Краткая сводка недавних событий: выдача листа, отчёт, загрузка данных",
+            "Галочка подписывает на все уведомления объекта. Снимите или уточните в «Настройка уведомлений».",
+        ]
+        for index, (title, tip) in enumerate(zip(headers, tips)):
+            item = QTableWidgetItem(title)
+            item.setToolTip(tip)
+            self.work_table.setHorizontalHeaderItem(index, item)
         self.work_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.work_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.work_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.work_table.verticalHeader().setVisible(False)
-        self.work_table.horizontalHeader().setStretchLastSection(True)
-        self.work_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.work_table.setWordWrap(True)
+        header = self.work_table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
         self.work_table.cellDoubleClicked.connect(self._open_work_row)
         self.work_table.viewport().installEventFilter(self)
         root.addWidget(self.work_table, 1)
@@ -196,6 +225,10 @@ class ObjectPage(QWidget):
         self.search.setDisabled(busy)
         self.import_params_btn.setDisabled(busy or not can_write or not has_workbook)
         self.import_triangle_btn.setDisabled(busy or not can_write or not has_workbook)
+        for row in range(self.work_table.rowCount()):
+            box = self.work_table.cellWidget(row, 8)
+            if isinstance(box, QCheckBox):
+                box.setEnabled(not busy and can_write)
 
     def set_objects(self, objects: list[dict], selected_id: str) -> None:
         self._objects = objects
@@ -204,9 +237,9 @@ class ObjectPage(QWidget):
         self._updating = True
         if selected:
             self.search.setText(selected.get("name") or "")
-        self._updating = False
         self._show_selected(selected)
         self._fill_work_summary()
+        self._updating = False
         if selected:
             self._hide_popup()
         elif self.search.hasFocus() and self.search.text().strip():
@@ -294,7 +327,8 @@ class ObjectPage(QWidget):
         rows = [item for item in self._objects if item.get("has_workbook")]
         rows.sort(key=lambda item: str(item.get("workbook_updated_at") or ""), reverse=True)
         self.work_hint.setText(
-            f"В работе {len(rows)} объект(ов) со статусом «есть сводка». Двойной щелчок открывает объект."
+            f"В работе {len(rows)} объект(ов) со статусом «есть сводка». Двойной щелчок открывает объект. "
+            "Галочка «Подписаться на уведомления» включает все уведомления объекта; уточнить можно в настройке уведомлений."
             if rows
             else "Пока ни один объект не взят в работу."
         )
@@ -308,12 +342,31 @@ class ObjectPage(QWidget):
                 _format_when(item.get("workbook_updated_at")),
                 item.get("last_edited_by") or "—",
                 item.get("started_by") or "—",
+                item.get("recent_summary") or "—",
             ]
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(value)
                 cell.setData(Qt.ItemDataRole.UserRole, item.get("id"))
+                if column == 7:
+                    cell.setToolTip(value)
                 self.work_table.setItem(index, column, cell)
+            box = QCheckBox("подписаться")
+            box.setCursor(Qt.CursorShape.PointingHandCursor)
+            box.setChecked(bool(item.get("subscribed")))
+            box.setToolTip(
+                "Нажмите галочку, чтобы получать все уведомления этого объекта. "
+                "Снимите галочку, чтобы отписаться. Детали — в «Настройка уведомлений»."
+            )
+            object_id = str(item.get("id") or "")
+            box.toggled.connect(lambda checked, oid=object_id: self._emit_subscribe(oid, checked))
+            self.work_table.setCellWidget(index, 8, box)
         self.work_table.resizeColumnsToContents()
+        self.work_table.resizeRowsToContents()
+
+    def _emit_subscribe(self, object_id: str, subscribed: bool) -> None:
+        if self._updating or not object_id:
+            return
+        self.subscribe_requested.emit(object_id, subscribed)
 
     def _clear_work_selection_if_empty(self, pos) -> None:
         index = self.work_table.indexAt(pos)
@@ -321,7 +374,9 @@ class ObjectPage(QWidget):
             return
         self.work_table.clearSelection()
 
-    def _open_work_row(self, row: int, _column: int) -> None:
+    def _open_work_row(self, row: int, column: int) -> None:
+        if column == 8:
+            return
         item = self.work_table.item(row, 0)
         object_id = item.data(Qt.ItemDataRole.UserRole) if item else None
         if object_id:

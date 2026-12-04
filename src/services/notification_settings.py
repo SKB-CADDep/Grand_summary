@@ -39,6 +39,17 @@ def _get_row(session: Session, username: str, object_id: str) -> NotificationSet
     )
 
 
+def _is_object_author(session: Session, username: str, object_id: str) -> bool:
+    if not username or not object_id:
+        return False
+    workbook = object_service.workbook_for_object(session, object_id)
+    return bool(workbook and workbook.created_by == username)
+
+
+def is_subscribed(prefs: dict) -> bool:
+    return bool(prefs.get("enabled") and prefs.get("watch_all_cells"))
+
+
 def effective_settings(session: Session, username: str, object_id: str) -> dict:
     global_row = _get_row(session, username, GLOBAL_OBJECT_ID)
     object_row = _get_row(session, username, object_id) if object_id else None
@@ -47,7 +58,7 @@ def effective_settings(session: Session, username: str, object_id: str) -> dict:
         return {
             "enabled": True,
             "watch_my_cells": global_payload["watch_my_cells"],
-            "watch_all_cells": False,
+            "watch_all_cells": _is_object_author(session, username, object_id),
         }
     return _row_payload(object_row, object_id=object_id)
 
@@ -63,6 +74,7 @@ def list_settings(session: Session, username: str) -> dict:
         payload = _row_payload(row, object_id=item.id, object_name=item.name)
         if row is None:
             payload["watch_my_cells"] = _row_payload(global_row, object_id=GLOBAL_OBJECT_ID)["watch_my_cells"]
+            payload["watch_all_cells"] = _is_object_author(session, username, item.id)
         objects.append(payload)
     objects.sort(key=lambda item: (item.get("object_name") or "").casefold())
     return {
@@ -107,6 +119,61 @@ def save_settings(session: Session, username: str, payload: dict) -> dict:
     return list_settings(session, username)
 
 
+def set_object_subscription(session: Session, username: str, object_id: str, subscribed: bool) -> dict:
+    current = effective_settings(session, username, object_id)
+    _upsert(
+        session,
+        username,
+        object_id,
+        {
+            "enabled": True if subscribed else current["enabled"],
+            "watch_my_cells": True if subscribed else current["watch_my_cells"],
+            "watch_all_cells": bool(subscribed),
+        },
+    )
+    session.flush()
+    return effective_settings(session, username, object_id)
+
+
+def subscribe_object_author(session: Session, username: str, object_id: str) -> None:
+    if not username or not object_id:
+        return
+    if _get_row(session, username, object_id) is not None:
+        return
+    _upsert(
+        session,
+        username,
+        object_id,
+        {"enabled": True, "watch_my_cells": True, "watch_all_cells": True},
+    )
+
+
+def recipients_for_object_activity(session: Session, workbook: Workbook, actor: str) -> list[str]:
+    object_id = workbook.object_id
+    names: set[str] = set()
+    watchers = (
+        session.query(NotificationSetting)
+        .filter(
+            NotificationSetting.object_id == object_id,
+            NotificationSetting.enabled.is_(True),
+            NotificationSetting.watch_all_cells.is_(True),
+        )
+        .all()
+    )
+    names.update(row.username for row in watchers)
+    root = workbook.parent or workbook
+    if root.created_by:
+        names.add(root.created_by)
+    recipients: set[str] = set()
+    for username in names:
+        if username == actor:
+            continue
+        prefs = effective_settings(session, username, object_id)
+        if is_subscribed(prefs):
+            recipients.add(username)
+    return sorted(recipients)
+
+
 def recipients_for_cell_change(
     session: Session,
     workbook: Workbook,
@@ -124,16 +191,5 @@ def recipients_for_cell_change(
         prefs = effective_settings(session, username, object_id)
         if prefs["enabled"] and prefs["watch_my_cells"]:
             recipients.add(username)
-    watchers = (
-        session.query(NotificationSetting)
-        .filter(
-            NotificationSetting.object_id == object_id,
-            NotificationSetting.enabled.is_(True),
-            NotificationSetting.watch_all_cells.is_(True),
-        )
-        .all()
-    )
-    for row in watchers:
-        if row.username != author:
-            recipients.add(row.username)
+    recipients.update(recipients_for_object_activity(session, workbook, author))
     return sorted(recipients)

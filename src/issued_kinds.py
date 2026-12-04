@@ -23,3 +23,12 @@ def normalize_issued_kind(kind: str | None, issued: bool = True) -> str:
 def issued_kind_label(kind: str | None, issued: bool = True) -> str:
     key = normalize_issued_kind(kind, issued)
     return LABELS.get(key, "")
+
+
+def issued_kind_for_report_type(report_type: str | None) -> str | None:
+    kind = (report_type or "").strip().casefold()
+    if kind in {"short", "flow"}:
+        return PRELIMINARY
+    if kind in {"full", "blading"}:
+        return FINAL
+    return None

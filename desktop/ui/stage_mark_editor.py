@@ -92,12 +92,7 @@ class StageMarkEditor(QWidget):
             prefix = ""
         digit = ""
         if digits_allowed(prefix, base):
-            digit_options = [("", "без номера")]
-            for item in ("1", "2", "3"):
-                if item in self._taken:
-                    continue
-                digit_options.append((item, f"-{item}"))
-            chosen = self._choose(origin, digit_options, "Номер цилиндра")
+            chosen = self._choose(origin, self._digit_choices(), "Номер цилиндра")
             if chosen is not None:
                 digit = chosen
         side = self._choose(
@@ -113,6 +108,14 @@ class StageMarkEditor(QWidget):
         self._parts = {"prefix": prefix, "base": base, "digit": digit, "side": side}
         self._refresh_label()
         self.value_changed.emit(self.value())
+
+    def _digit_choices(self) -> list[tuple[str, str]]:
+        options = [("", "без номера")]
+        for item in ("1", "2", "3"):
+            if item in self._taken:
+                continue
+            options.append((item, item))
+        return options
 
     def _choose(self, origin, options: list[tuple[str, str]], title: str) -> str | None:
         menu = QMenu(self)

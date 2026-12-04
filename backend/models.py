@@ -51,6 +51,7 @@ class Workbook(Base):
     parameter_overrides_json: Mapped[str] = mapped_column(Text, default="{}")
     deleted_parameters_json: Mapped[str] = mapped_column(Text, default="[]")
     report_notes_json: Mapped[str] = mapped_column(Text, default="[]")
+    report_layout_json: Mapped[str] = mapped_column(Text, default="{}")
 
     object: Mapped[ObjectItem] = relationship(back_populates="workbooks")
     parent: Mapped["Workbook | None"] = relationship(remote_side="Workbook.id", back_populates="sheets")
@@ -156,6 +157,22 @@ class Notification(Base):
     message: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     read: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SavedReport(Base):
+    __tablename__ = "saved_reports"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    root_workbook_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    sheet_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    report_type: Mapped[str] = mapped_column(String(32), nullable=False, default="custom")
+    parameter_keys_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    column_keys_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    notes_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False, default="")
 
 
 class NotificationSetting(Base):

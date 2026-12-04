@@ -1,0 +1,562 @@
+{
+  "r006": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r007": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r008": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r009": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r010": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r011": {
+    "flow": false,
+    "blading": false,
+    "table": 1
+  },
+  "r012": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r013": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r014": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r015": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r016": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r018": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r019": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r020": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r021": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r022": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r023": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r024": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r025": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r026": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r027": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r028": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r029": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r030": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r031": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r032": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r033": {
+    "flow": false,
+    "blading": true,
+    "table": 1
+  },
+  "r035": {
+    "flow": true,
+    "blading": true,
+    "table": 1
+  },
+  "r036": {
+    "flow": false,
+    "blading": false,
+    "table": 1
+  },
+  "r037": {
+    "flow": false,
+    "blading": false,
+    "table": 1
+  },
+  "r038": {
+    "flow": false,
+    "blading": false,
+    "table": 1
+  },
+  "r040": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r041": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r042": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r043": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r044": {
+    "flow": false,
+    "blading": false,
+    "table": 2
+  },
+  "r045": {
+    "flow": false,
+    "blading": false,
+    "table": 2
+  },
+  "r046": {
+    "flow": false,
+    "blading": false,
+    "table": 2
+  },
+  "r047": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r048": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r049": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r050": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r051": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r052": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r053": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r054": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r055": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r056": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r057": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r058": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r060": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r061": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r062": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r063": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r064": {
+    "flow": false,
+    "blading": false,
+    "table": 2
+  },
+  "r065": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r066": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r067": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r068": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r069": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r070": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r072": {
+    "flow": false,
+    "blading": false,
+    "table": 2
+  },
+  "r073": {
+    "flow": false,
+    "blading": false,
+    "table": 2
+  },
+  "r074": {
+    "flow": false,
+    "blading": false,
+    "table": 2
+  },
+  "r075": {
+    "flow": false,
+    "blading": false,
+    "table": 2
+  },
+  "r076": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r078": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r079": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r080": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r081": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r083": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r084": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r085": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r086": {
+    "flow": false,
+    "blading": true,
+    "table": 2
+  },
+  "r087": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r088": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r089": {
+    "flow": true,
+    "blading": false,
+    "table": 2
+  },
+  "r090": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r091": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r093": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r094": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r095": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r096": {
+    "flow": true,
+    "blading": true,
+    "table": 2
+  },
+  "r098": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r099": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r100": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r101": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r102": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r105": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r106": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r107": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r108": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r109": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r111": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r112": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r113": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r114": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r115": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r117": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r118": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r119": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r120": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r121": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r123": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r124": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r125": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r127": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r128": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r130": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r131": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r132": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  },
+  "r133": {
+    "flow": false,
+    "blading": false,
+    "table": null
+  }
+}

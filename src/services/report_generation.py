@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from io import BytesIO
 
 from docx import Document
@@ -15,6 +16,8 @@ from sqlalchemy.orm import Session
 
 from backend.models import Version, Workbook
 from src.services import workbooks as workbook_service
+from src.services.report_row_flags import export_table_number
+from src.services.stage_marks import STAGE_MARK_KEY
 from src.services.triangle_import import triangle_synced_parameter_keys
 from src.services.workbooks import (
     _display,
@@ -37,7 +40,9 @@ _PAGE_CONTENT_TWIPS = (15_120_000 - 2 * _MARGIN_LR_EMU) // 635
 _NAME_WIDTH = 4431
 _DESIGNATION_WIDTH = 1280
 _UNIT_WIDTH = 1108
-_MIN_STAGE_WIDTH = 700
+_STAGE_WIDTH = 1020
+_FROZEN_WIDTH = _NAME_WIDTH + _DESIGNATION_WIDTH + _UNIT_WIDTH
+_MAX_STAGE_COLUMNS = max(1, (_PAGE_CONTENT_TWIPS - _FROZEN_WIDTH) // _STAGE_WIDTH)
 _FROZEN_HEADERS = ("Наименование параметра", "Обозначение", "Ед. изм.")
 REPORT_NOTE_NAME = "__name__"
 REPORT_NOTE_UNIT = "__unit__"
@@ -92,8 +97,16 @@ SHORT_ROTOR_ROWS = [
     ("r063", "Высота промтела, мм"),
 ]
 
-GROUP_TITLES = {
-    "r005": "Данные по направляющим лопаткам и диафрагмам ступеней {cylinder}",
+TABLE_TITLES = {
+    1: "Данные по диафрагмам и направляющим лопаткам",
+    2: "Данные по дискам и рабочим лопаткам",
+}
+APPENDIX_KIND = {
+    "short": "ИД по ПЧ",
+    "flow": "ИД по ПЧ",
+    "full": "ИД по облопачиванию",
+    "blading": "ИД по облопачиванию",
+    "custom": "ИД",
 }
 
 
@@ -265,6 +278,47 @@ def preview_tables(
     ]
 
 
+def adjacent_equal_spans(values: list) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(values):
+        key = values[index]
+        if key in {None, ""}:
+            index += 1
+            continue
+        end = index + 1
+        while end < len(values) and values[end] == key:
+            end += 1
+        if end - index > 1:
+            spans.append((index, end - 1))
+        index = end
+    return spans
+
+
+def _cell_merge_key(text: str, note_numbers: list[int] | None = None):
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return None
+    return (cleaned, tuple(note_numbers or ()))
+
+
+def _clear_cell_body(cell) -> None:
+    tc = cell._tc
+    for child in list(tc):
+        if child.tag == qn("w:p"):
+            tc.remove(child)
+    tc.append(OxmlElement("w:p"))
+
+
+def _merge_adjacent_table_cells(table, row_index: int, start_col: int, values: list) -> None:
+    for first, last in reversed(adjacent_equal_spans(values)):
+        left = start_col + first
+        right = start_col + last
+        for col in range(left + 1, right + 1):
+            _clear_cell_body(table.cell(row_index, col))
+        table.cell(row_index, left).merge(table.cell(row_index, right))
+
+
 def _write_matrix(
     document: Document,
     title: str,
@@ -284,6 +338,7 @@ def _write_matrix(
         table.cell(0, index).text = col["label"]
     for row_index, (param_key, label) in enumerate(row_specs, start=1):
         table.cell(row_index, 0).text = label
+        merge_keys = []
         for col_index, col in enumerate(col_specs, start=1):
             value = (current.get(param_key) or {}).get(col["key"])
             old = (baseline.get(param_key) or {}).get(col["key"]) if baseline else None
@@ -297,6 +352,9 @@ def _write_matrix(
                 paragraph.add_run(value or "")
             if shade:
                 _set_cell_shading(cell, _fill_for(value, old, bool(value)))
+            cleaned = str(value or "").strip()
+            merge_keys.append((cleaned, url or "") if cleaned else None)
+        _merge_adjacent_table_cells(table, row_index, 1, merge_keys)
 
 
 def build_report_docx(
@@ -414,15 +472,78 @@ def _factory_number(name: str) -> str:
     return match.group(1).strip() if match else ""
 
 
-def _table_caption(obj, table_number: int, group_title: str) -> str:
-    turbine = (obj.turbine or "").strip()
-    station = (obj.station or "").strip()
-    factory = _factory_number(obj.name or "")
-    tail = " ".join(part for part in (f"турбины {turbine}" if turbine else "", station) if part)
-    if factory:
-        tail = f"{tail} ({factory})".strip()
-    caption = f"Таблица {table_number} – {group_title}"
-    return f"{caption} {tail}".strip() if tail else caption
+def _station_units(obj) -> str:
+    match = re.search(r"ст\.\s*([^)]+)", obj.name or "", flags=re.IGNORECASE)
+    if not match:
+        return ""
+    return re.sub(r"\s+", "", match.group(1)).strip(" .")
+
+
+def _object_core_phrase(obj) -> str:
+    turbine = (getattr(obj, "turbine", None) or "").strip()
+    station = (getattr(obj, "station", None) or "").strip()
+    parts = []
+    if turbine:
+        parts.append(f"турбины {turbine}")
+    if station:
+        parts.append(station)
+    return " ".join(parts) or (getattr(obj, "name", None) or "").strip()
+
+
+def _object_report_phrase(obj) -> str:
+    phrase = _object_core_phrase(obj)
+    units = _station_units(obj)
+    if units:
+        return f"{phrase} ст.{units}".strip() if phrase else f"ст.{units}"
+    return phrase
+
+
+def appendix_title(obj, report_type: str, issued_on: date | None = None) -> str:
+    kind = APPENDIX_KIND.get((report_type or "").strip().casefold(), "ИД")
+    when = (issued_on or date.today()).strftime("%d.%m.%Y")
+    bits = ["Приложение 1 -", kind]
+    phrase = _object_core_phrase(obj)
+    if phrase:
+        bits.append(phrase)
+    bits.append(f"от {when}")
+    return " ".join(bits)
+
+
+def _stage_marks_caption(workbook: Workbook, columns: list[dict]) -> str:
+    cells = {(cell.parameter_key, cell.column_key): cell for cell in effective_cells(workbook)}
+    marks: list[str] = []
+    seen: set[str] = set()
+    for column in columns:
+        cell = cells.get((STAGE_MARK_KEY, column["key"]))
+        value = ((_display(cell) if cell else None) or "").strip()
+        if value and value not in seen:
+            seen.add(value)
+            marks.append(value)
+    return ", ".join(marks)
+
+
+def _table_caption(obj, table_number: int, stage_marks: str) -> str:
+    title = TABLE_TITLES.get(table_number, "таблица ИД")
+    bits = [f"Таблица {table_number} – {title}"]
+    if stage_marks:
+        bits.append(stage_marks)
+    phrase = _object_report_phrase(obj)
+    if phrase:
+        bits.append(phrase)
+    text = " ".join(bits).strip()
+    return text if text.endswith(".") else f"{text}."
+
+
+def _keys_by_export_table(parameters: list[dict], selected_keys: set[str]) -> dict[int, list[str]]:
+    buckets: dict[int, list[str]] = {1: [], 2: []}
+    for item in parameters:
+        key = item.get("key") or ""
+        if item.get("row_kind") in {"section", "stage_mark"} or key not in selected_keys:
+            continue
+        table = export_table_number(item)
+        if table in buckets:
+            buckets[table].append(key)
+    return buckets
 
 
 def _rows_for_export(parameters: list[dict], selected_keys: set[str]) -> list[dict]:
@@ -467,8 +588,7 @@ def _apply_a3_landscape(section) -> None:
 
 
 def _max_stage_columns() -> int:
-    remaining = _PAGE_CONTENT_TWIPS - _NAME_WIDTH - _DESIGNATION_WIDTH - _UNIT_WIDTH
-    return max(1, remaining // _MIN_STAGE_WIDTH)
+    return _MAX_STAGE_COLUMNS
 
 
 def _column_chunks(columns: list) -> list[list]:
@@ -477,15 +597,14 @@ def _column_chunks(columns: list) -> list[list]:
 
 
 def _column_widths(stage_count: int) -> list[int]:
-    name, designation, unit = _NAME_WIDTH, _DESIGNATION_WIDTH, _UNIT_WIDTH
-    remaining = _PAGE_CONTENT_TWIPS - name - designation - unit
-    count = max(stage_count, 1)
-    share = remaining // count
-    stage = share if share >= _MIN_STAGE_WIDTH else max(_MIN_STAGE_WIDTH, share)
-    widths = [name, designation, unit] + [stage] * stage_count
-    slack = _PAGE_CONTENT_TWIPS - sum(widths)
-    if slack > 0:
-        widths[-1] += slack
+    count = max(int(stage_count or 0), 1)
+    widths = [_NAME_WIDTH, _DESIGNATION_WIDTH, _UNIT_WIDTH] + [_STAGE_WIDTH] * count
+    if count >= _max_stage_columns():
+        slack = _PAGE_CONTENT_TWIPS - sum(widths)
+        if slack:
+            extra, remainder = divmod(slack, count)
+            widths = widths[:3] + [width + extra for width in widths[3:]]
+            widths[-1] += remainder
     return widths
 
 
@@ -577,69 +696,139 @@ def _fix_table_layout(table, widths: list[int]) -> None:
         column.set(qn("w:w"), str(width))
 
 
-def build_id_table_docx(
+def prepare_id_table_export(
     workbook: Workbook,
     selected_parameter_keys: list[str],
     selected_column_keys: list[str],
-    table_number: int = 1,
-) -> bytes:
+    report_type: str = "custom",
+    issued_on: date | None = None,
+) -> dict:
     if not selected_parameter_keys or not selected_column_keys:
         raise ValueError("Выберите строки и столбцы для экспорта")
     selected_keys = set(selected_parameter_keys)
     catalog = workbook_parameters(workbook)
-    parameters = _rows_for_export(catalog, selected_keys)
-    editable = [item for item in parameters if item.get("row_kind") not in {"section", "stage_mark"}]
-    if not editable:
-        raise ValueError("Нет выбранных параметров")
     columns = [item for item in workbook_columns(workbook) if item["key"] in set(selected_column_keys)]
     if not columns:
         raise ValueError("Нет выбранных столбцов")
+    buckets = _keys_by_export_table(catalog, selected_keys)
+    tables = []
+    included_keys: set[str] = set()
+    for number in (1, 2):
+        keys = buckets[number]
+        if not keys:
+            continue
+        parameters = _rows_for_export(catalog, set(keys))
+        editable = [item for item in parameters if item.get("row_kind") not in {"section", "stage_mark"}]
+        if not editable:
+            continue
+        frozen_rows = []
+        for parameter in parameters:
+            section_row = parameter.get("row_kind") in {"section", "stage_mark"}
+            frozen_rows.append(
+                [
+                    parameter_display_label(parameter),
+                    "" if section_row else parameter_designation(parameter),
+                    "" if section_row else (parameter.get("unit") or ""),
+                ]
+            )
+        tables.append({"number": number, "parameters": parameters, "frozen_rows": frozen_rows})
+        included_keys.update(item.get("key") or "" for item in parameters)
+    if not tables:
+        raise ValueError("Нет выбранных параметров для таблиц отчёта")
     cells = {(cell.parameter_key, cell.column_key): cell for cell in effective_cells(workbook)}
     notes = report_notes(workbook)
     notes_by_cell: dict[tuple[str, str], list[int]] = {}
     for note in notes:
         notes_by_cell.setdefault((note["parameter_key"], note["column_key"]), []).append(note["number"])
-    exported_notes = notes_for_export(notes, {item["key"] for item in parameters}, {item["key"] for item in columns})
-    obj = workbook.object
-    cylinder = obj.cylinder or "ЦСД"
-    group_key = editable[0].get("group") or ""
-    group_title = GROUP_TITLES.get(group_key, editable[0].get("label") or "таблица ИД").format(cylinder=cylinder)
+    return {
+        "object": workbook.object,
+        "columns": columns,
+        "cells": cells,
+        "notes_by_cell": notes_by_cell,
+        "exported_notes": notes_for_export(notes, included_keys, {item["key"] for item in columns}),
+        "stage_marks": _stage_marks_caption(workbook, columns),
+        "tables": tables,
+        "appendix_title": appendix_title(workbook.object, report_type, issued_on),
+    }
 
+
+def build_id_table_docx(
+    workbook: Workbook,
+    selected_parameter_keys: list[str],
+    selected_column_keys: list[str],
+    table_number: int = 1,
+    report_type: str = "custom",
+) -> bytes:
+    payload = prepare_id_table_export(
+        workbook,
+        selected_parameter_keys,
+        selected_column_keys,
+        report_type=report_type,
+    )
     document = Document()
     normal = document.styles["Normal"]
     normal.font.name = "Times New Roman"
     normal.font.size = Pt(10)
     _apply_a3_landscape(document.sections[0])
-
-    frozen_rows: list[list[str]] = []
-    for parameter in parameters:
-        section_row = parameter.get("row_kind") in {"section", "stage_mark"}
-        frozen_rows.append(
-            [
-                parameter_display_label(parameter),
-                "" if section_row else parameter_designation(parameter),
-                "" if section_row else (parameter.get("unit") or ""),
-            ]
-        )
-
-    for chunk_index, chunk in enumerate(_column_chunks(columns)):
-        caption = document.add_paragraph()
-        caption.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        caption.paragraph_format.space_before = Pt(10 if chunk_index else 0)
-        caption.paragraph_format.space_after = Pt(6)
-        caption_text = (
-            _table_caption(obj, table_number, group_title)
-            if chunk_index == 0
-            else f"Продолжение таблицы {table_number}"
-        )
-        _set_run_font(caption.add_run(caption_text), 12)
-        _add_id_data_table(document, parameters, chunk, frozen_rows, cells, notes_by_cell)
-
-    _add_report_note_list(document, exported_notes)
-
+    _add_appendix_header(document, payload["appendix_title"])
+    first = True
+    for table in payload["tables"]:
+        for chunk_index, chunk in enumerate(_column_chunks(payload["columns"])):
+            caption = document.add_paragraph()
+            caption.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            caption.paragraph_format.space_before = Pt(0 if first else 14)
+            caption.paragraph_format.space_after = Pt(6)
+            caption_text = (
+                _table_caption(payload["object"], table["number"], payload["stage_marks"])
+                if chunk_index == 0
+                else f"Продолжение таблицы {table['number']}"
+            )
+            _set_run_font(caption.add_run(caption_text), 12)
+            _add_id_data_table(
+                document,
+                table["parameters"],
+                chunk,
+                table["frozen_rows"],
+                payload["cells"],
+                payload["notes_by_cell"],
+            )
+            first = False
+    _add_report_note_list(document, payload["exported_notes"])
     buffer = BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+def build_id_table_pdf(
+    workbook: Workbook,
+    selected_parameter_keys: list[str],
+    selected_column_keys: list[str],
+    table_number: int = 1,
+    report_type: str = "custom",
+) -> bytes:
+    from src.services.report_pdf import render_id_table_pdf
+
+    return render_id_table_pdf(
+        prepare_id_table_export(
+            workbook,
+            selected_parameter_keys,
+            selected_column_keys,
+            report_type=report_type,
+        )
+    )
+
+
+def _add_appendix_header(document: Document, text: str) -> None:
+    if not text:
+        return
+    section = document.sections[0]
+    header = section.header
+    header.is_linked_to_previous = False
+    paragraph = header.paragraphs[0] if header.paragraphs else header.add_paragraph()
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    paragraph.text = text
+    for run in paragraph.runs:
+        _set_run_font(run, 11)
 
 
 def _add_id_data_table(
@@ -680,6 +869,13 @@ def _add_id_data_table(
             _write_table_cell(tc, text or "", width, fill, numbers)
         if row_index > 0 and parameters[row_index - 1].get("row_kind") == "stage_mark":
             table.cell(row_index, 0).merge(table.cell(row_index, 2))
+        if row_index > 0 and parameters[row_index - 1].get("row_kind") not in {"section", "stage_mark"}:
+            _merge_adjacent_table_cells(
+                table,
+                row_index,
+                3,
+                [_cell_merge_key(text, numbers) for text, numbers in row[3:]],
+            )
 
 
 def _add_report_note_list(document, notes: list[dict]) -> None:

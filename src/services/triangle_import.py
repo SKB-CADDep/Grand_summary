@@ -615,6 +615,12 @@ def sync_triangle_data(
             comment="Синхронизация значений из импортированных треугольников",
             summary=f"Из треугольников: обновлено {updated}, очищено {cleared}, пропущено {skipped + len(conflicts)}",
         )
+        workbook_service.notify_object_watchers(
+            session,
+            target_workbook,
+            username,
+            f"{username}: перенос из треугольников, обновлено {updated}",
+        )
     session.flush()
     return {
         "updated": updated,

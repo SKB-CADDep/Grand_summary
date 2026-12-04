@@ -20,13 +20,8 @@ from PyQt6.QtWidgets import (
 )
 
 from desktop.ui.style import COMPUTED, CONFIRMED, DRAFT, HEADER_BG, PARAM_BG, SECTION_BG, UNIFIED, configure_independent_window
-from src.services.report_generation import (
-    REPORT_NOTE_NAME,
-    REPORT_NOTE_UNIT,
-    SHORT_NOZZLE_ROWS,
-    SHORT_ROTOR_ROWS,
-    format_cell_with_notes,
-)
+from src.services.report_generation import REPORT_NOTE_NAME, REPORT_NOTE_UNIT, format_cell_with_notes
+from src.services.report_row_flags import flagged_parameter_keys
 
 HEADER_LINE = QColor("#d9e3f0")
 HEADER_TEXT = QColor("#263238")
@@ -43,8 +38,36 @@ _COLUMN_GROUP_TITLES = {
     "stage": "Ступени",
     "pku": "ПКУ",
     "zku": "ЗКУ",
+    "eku": "ЭКУ",
 }
-_SHORT_PARAMETER_KEYS = {key for key, _label in (*SHORT_NOZZLE_ROWS, *SHORT_ROTOR_ROWS)} | {"r098", "r099", "r100"}
+
+
+def column_kind(column: dict | None) -> str:
+    item = column or {}
+    kind = str(item.get("kind") or "").strip().casefold()
+    if kind == "eku":
+        return "zku"
+    if kind in {"stage", "pku", "zku"}:
+        return kind
+    label = str(item.get("label") or "")
+    folded = label.casefold()
+    if "пку" in folded:
+        return "pku"
+    if "эку" in folded or "зку" in folded:
+        return "zku"
+    return kind or "other"
+
+
+def is_report_stage_column(column: dict | None) -> bool:
+    return column_kind(column) == "stage"
+
+
+def is_chamber_column(column: dict | None) -> bool:
+    return column_kind(column) in {"pku", "zku"}
+
+
+def column_by_key(columns: list[dict], key: str | None) -> dict | None:
+    return next((item for item in columns if item.get("key") == key), None)
 
 
 def _saved_change(cell: dict) -> bool:
@@ -92,18 +115,63 @@ def section_descendants(parameters: list[dict]) -> dict[str, list[str]]:
 def column_groups(columns: list[dict]) -> list[dict]:
     groups: list[dict] = []
     for offset, column in enumerate(columns):
-        kind = column.get("kind") or "other"
+        kind = column_kind(column)
         if not groups or groups[-1]["kind"] != kind:
+            title = _COLUMN_GROUP_TITLES.get(kind, "Столбцы")
+            if kind == "zku" and "эку" in str(column.get("label") or "").casefold():
+                title = "ЭКУ"
             groups.append(
                 {
                     "kind": kind,
-                    "title": _COLUMN_GROUP_TITLES.get(kind, "Столбцы"),
+                    "title": title,
                     "start": offset,
                     "keys": [],
                 }
             )
         groups[-1]["keys"].append(column.get("key"))
     return groups
+
+
+def stage_column_keys(columns: list[dict]) -> list[str]:
+    return [str(item.get("key") or "") for item in columns if is_report_stage_column(item) and item.get("key")]
+
+
+def included_report_selection(catalog: dict | None, cells: list[dict] | None, report_type: str) -> tuple[set[str], set[str]]:
+    catalog = catalog or {}
+    parameters = [item for item in catalog.get("parameters") or [] if item.get("row_kind") == "editable" and item.get("key")]
+    columns = [item for item in catalog.get("columns") or [] if item.get("key")]
+    kind = (report_type or "custom").strip().casefold()
+    if kind in {"full", "blading"}:
+        flagged = flagged_parameter_keys("blading")
+        return (
+            {item["key"] for item in parameters if item["key"] in flagged},
+            {item["key"] for item in columns if is_report_stage_column(item)},
+        )
+    if kind in {"short", "flow"}:
+        flagged = flagged_parameter_keys("flow")
+        return (
+            {item["key"] for item in parameters if item["key"] in flagged},
+            {item["key"] for item in columns if is_report_stage_column(item)},
+        )
+    param_keys = {item["key"] for item in parameters}
+    col_keys = {item["key"] for item in columns}
+    saved = [cell for cell in (cells or []) if _saved_change(cell)]
+    return (
+        {cell.get("parameter_key") for cell in saved if cell.get("parameter_key") in param_keys},
+        {
+            cell.get("column_key")
+            for cell in saved
+            if cell.get("column_key") in col_keys
+            and is_report_stage_column(column_by_key(columns, cell.get("column_key")))
+        },
+    )
+
+
+def ordered_report_keys(catalog: dict | None, included_params: set[str], included_cols: set[str]) -> tuple[list[str], list[str]]:
+    catalog = catalog or {}
+    params = [item["key"] for item in catalog.get("parameters") or [] if item.get("key") in included_params]
+    cols = [item["key"] for item in catalog.get("columns") or [] if item.get("key") in included_cols]
+    return params, cols
 
 
 def inclusion_state(keys: list[str], included: set[str]) -> str:
@@ -221,16 +289,20 @@ class ReportHeader(QHeaderView):
         self._page = table
         self.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setHighlightSections(False)
-        self.setSectionsClickable(True)
+        self.setSectionsClickable(False)
+        self.setSectionsMovable(False)
 
     def sizeHint(self):  # noqa: N802
         hint = super().sizeHint()
-        hint.setHeight(max(66, hint.height() * 3))
+        hint.setHeight(max(78, hint.height() * 3))
         return hint
 
-    def _toggle_band(self, rect: QRect) -> QRect:
-        third = rect.height() // 3
-        return QRect(rect.left(), rect.top() + third, rect.width(), third)
+    def _group_title_height(self, rect: QRect) -> int:
+        return max(24, rect.height() // 3)
+
+    def _column_band(self, rect: QRect) -> QRect:
+        top = self._group_title_height(rect)
+        return QRect(rect.left(), rect.top() + top, rect.width(), max(0, rect.height() - top))
 
     def paintSection(self, painter: QPainter, rect: QRect, logicalIndex: int) -> None:  # noqa: N802
         painter.save()
@@ -245,7 +317,7 @@ class ReportHeader(QHeaderView):
         model = self.model()
         text = str(model.headerData(logicalIndex, self.orientation()) or "") if model else ""
         if logicalIndex == 0:
-            band_height = rect.height() // 3
+            band_height = self._group_title_height(rect)
             mark = QRect(rect.center().x() - 11, max(2, band_height // 2 - 11), 22, 22)
             self._paint_mark(painter, mark, self._rows_state())
             painter.restore()
@@ -254,23 +326,23 @@ class ReportHeader(QHeaderView):
             painter.drawText(rect.adjusted(4, 2, -4, -2), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
             painter.restore()
             return
-        bottom = QRect(rect.left(), rect.top() + 2 * rect.height() // 3, rect.width(), rect.height() // 3)
-        painter.drawText(bottom, Qt.AlignmentFlag.AlignCenter, text)
-        band = self._toggle_band(rect)
+        band = self._column_band(rect)
+        painter.save()
+        painter.setClipRect(band)
+        mark = self._column_mark_rect(rect)
         columns = (self._page._catalog or {}).get("columns") or []
         key = columns[logicalIndex - 3].get("key") if logicalIndex - 3 < len(columns) else None
         included = bool(key and key in self._page._included_cols)
-        mark = QRect(band.center().x() - 11, band.center().y() - 11, 22, 22)
-        painter.setBrush(QBrush(INCLUDED_BG if included else EXCLUDED_BG))
-        painter.setPen(INCLUDED_BD if included else EXCLUDED_BD)
-        painter.drawRoundedRect(mark, 6, 6)
-        painter.setPen(INCLUDED_FG if included else EXCLUDED_FG)
-        painter.drawText(mark, Qt.AlignmentFlag.AlignCenter, "+" if included else "−")
+        self._paint_mark(painter, mark, "all" if included else "none")
+        label = QRect(band.left(), mark.bottom(), band.width(), max(16, band.bottom() - mark.bottom()))
+        painter.setPen(HEADER_TEXT)
+        painter.drawText(label, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, text)
+        painter.restore()
         painter.restore()
 
     def _column_mark_rect(self, section_rect: QRect) -> QRect:
-        band = self._toggle_band(section_rect)
-        return QRect(band.center().x() - 11, band.center().y() - 11, 22, 22)
+        band = self._column_band(section_rect)
+        return QRect(band.center().x() - 11, band.top() + 2, 22, 22)
 
     def _group_band(self, group: dict) -> QRect | None:
         start = 3 + group["start"]
@@ -279,10 +351,10 @@ class ReportHeader(QHeaderView):
             return None
         left = self.sectionViewportPosition(start)
         right = self.sectionViewportPosition(end) + self.sectionSize(end)
-        return QRect(left, 0, max(0, right - left), self.height() // 3)
+        return QRect(left, 0, max(0, right - left), self._group_title_height(self.rect()))
 
     def _group_mark_rect(self, group: dict) -> QRect | None:
-        if group.get("kind") != "stage":
+        if group.get("kind") not in {"stage", "pku", "zku"}:
             return None
         top = self._group_band(group)
         if top is None:
@@ -326,44 +398,63 @@ class ReportHeader(QHeaderView):
 
     def _paint_mark(self, painter: QPainter, mark: QRect, state: str) -> None:
         included = state == "all"
+        box = QRect(mark.center().x() - 11, mark.center().y() - 11, 22, 22)
         painter.setBrush(QBrush(INCLUDED_BG if included else EXCLUDED_BG))
         painter.setPen(INCLUDED_BD if included else EXCLUDED_BD)
-        painter.drawRoundedRect(mark, 6, 6)
+        painter.drawRoundedRect(box, 6, 6)
         painter.setPen(INCLUDED_FG if included else EXCLUDED_FG)
-        painter.drawText(mark, Qt.AlignmentFlag.AlignCenter, "+" if included else ("±" if state == "partial" else "−"))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, "+" if included else ("±" if state == "partial" else "−"))
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        pos = event.position().toPoint()
+    def _section_rect(self, index: int) -> QRect:
+        return QRect(self.sectionViewportPosition(index), 0, self.sectionSize(index), self.height())
+
+    def _hit_header(self, pos) -> tuple:
         index = self.logicalIndexAt(pos)
         if index == 0:
-            band_height = self.height() // 3
-            mark = QRect(self.sectionViewportPosition(0) + self.sectionSize(0) // 2 - 11, max(2, band_height // 2 - 11), 22, 22)
+            band_height = self._group_title_height(self.rect())
+            mark = QRect(
+                self.sectionViewportPosition(0) + self.sectionSize(0) // 2 - 11,
+                max(2, band_height // 2 - 11),
+                22,
+                22,
+            )
             if mark.contains(pos):
-                self.table_toggle_requested.emit()
-            return
+                return ("rows",)
+            return ("ignore",)
         for group in column_groups((self._page._catalog or {}).get("columns") or []):
             mark = self._group_mark_rect(group)
             if mark is not None and mark.contains(pos):
-                self.column_group_toggle_requested.emit(3 + group["start"])
-                return
+                return ("group", 3 + group["start"])
             top = self._group_band(group)
             if top is not None and top.contains(pos):
-                return
+                return ("ignore",)
         if index >= 3:
-            section_x = self.sectionViewportPosition(index)
-            rect = QRect(section_x, 0, self.sectionSize(index), self.height())
-            if self._column_mark_rect(rect).contains(pos):
-                self.column_toggle_requested.emit(index)
-                return
-        super().mousePressEvent(event)
+            rect = self._section_rect(index)
+            if self._column_band(rect).contains(pos):
+                return ("column", index)
+        return ("ignore",)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        hit = self._hit_header(event.position().toPoint())
+        kind = hit[0]
+        if kind == "rows":
+            self.table_toggle_requested.emit()
+        elif kind == "group":
+            self.column_group_toggle_requested.emit(hit[1])
+        elif kind == "column":
+            self.column_toggle_requested.emit(hit[1])
+        event.accept()
 
 
 class ReportPage(QWidget):
     preview_requested = pyqtSignal(str, str)
-    export_requested = pyqtSignal(str, list, list)
+    export_requested = pyqtSignal(str, list, list, str, str)
     issue_version_requested = pyqtSignal()
     note_add_requested = pyqtSignal(str, str, str, str)
     note_delete_requested = pyqtSignal(str, str)
+    layout_changed = pyqtSignal(str, dict)
+    save_named_report_requested = pyqtSignal(str, str, dict)
+    open_saved_report_requested = pyqtSignal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -378,6 +469,9 @@ class ReportPage(QWidget):
         self._reselect = False
         self._preview_windows: list[QDialog] = []
         self._notes: list[dict] = []
+        self._layout: dict = {}
+        self._saved_reports: list[dict] = []
+        self._loading = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
@@ -406,8 +500,30 @@ class ReportPage(QWidget):
         self.sheet_combo.currentIndexChanged.connect(self._sheet_changed)
         sheet_box.addWidget(self.sheet_combo)
         toolbar.addLayout(sheet_box)
+        saved_box = QVBoxLayout()
+        saved_label = QLabel("Сохранённый отчёт")
+        saved_label.setProperty("role", "hint")
+        saved_box.addWidget(saved_label)
+        self.saved_combo = QComboBox()
+        self.saved_combo.setMinimumWidth(240)
+        self.saved_combo.currentIndexChanged.connect(self._saved_report_changed)
+        saved_box.addWidget(self.saved_combo)
+        toolbar.addLayout(saved_box)
+        save_box = QVBoxLayout()
+        save_hint = QLabel("Именной снимок")
+        save_hint.setProperty("role", "hint")
+        save_box.addWidget(save_hint)
+        self.save_report_btn = QPushButton("Сохранить отчёт")
+        self.save_report_btn.setToolTip("Сохранить текущий состав строк, столбцов и примечаний, чтобы открыть его позже")
+        self.save_report_btn.clicked.connect(self._prompt_save_report)
+        save_box.addWidget(self.save_report_btn)
+        toolbar.addLayout(save_box)
+        self.auto_save_hint = QLabel("Черновик листа сохраняется автоматически")
+        self.auto_save_hint.setProperty("role", "hint")
+        toolbar.addWidget(self.auto_save_hint)
         toolbar.addStretch(1)
         root.addLayout(toolbar)
+        self.set_saved_reports([])
 
         self.table = QTableWidget()
         self.table.setObjectName("report-sheet")
@@ -437,14 +553,17 @@ class ReportPage(QWidget):
         buttons = QHBoxLayout()
         self.preview_btn = QPushButton("Предпросмотр")
         self.export_btn = QPushButton("Экспорт в Word")
+        self.pdf_btn = QPushButton("Экспорт в PDF")
         self.issue_btn = QPushButton("Выдать версию")
         self.note_btn = QPushButton("Добавить примечание")
         self.preview_btn.clicked.connect(self._preview)
-        self.export_btn.clicked.connect(self._export)
+        self.export_btn.clicked.connect(lambda: self._export("docx"))
+        self.pdf_btn.clicked.connect(lambda: self._export("pdf"))
         self.issue_btn.clicked.connect(self.issue_version_requested.emit)
         self.note_btn.clicked.connect(self._add_note_for_current)
         buttons.addWidget(self.preview_btn)
         buttons.addWidget(self.export_btn)
+        buttons.addWidget(self.pdf_btn)
         buttons.addWidget(self.issue_btn)
         buttons.addWidget(self.note_btn)
         buttons.addStretch(1)
@@ -474,28 +593,68 @@ class ReportPage(QWidget):
         busy: bool = False,
         sheet_id: str | None = None,
         notes: list[dict] | None = None,
+        layout: dict | None = None,
     ) -> None:
-        self._busy = busy
-        next_id = str(sheet_id or self.current_sheet_id() or "")
-        sheet_changed = next_id != self._sheet_id
-        self._sheet_id = next_id
-        self._catalog = catalog
-        self._cells = {f"{cell.get('parameter_key')}:{cell.get('column_key')}": cell for cell in cells}
-        if notes is not None:
-            self._notes = list(notes)
-        elif sheet_changed:
-            self._notes = []
-        if catalog and (sheet_changed or self._reselect):
-            self._apply_type_selection()
-            self._reselect = False
+        self._loading = True
+        persist_defaults = False
+        try:
+            self._busy = busy
+            next_id = str(sheet_id or self.current_sheet_id() or "")
+            sheet_changed = next_id != self._sheet_id
+            self._sheet_id = next_id
+            self._catalog = catalog
+            self._cells = {f"{cell.get('parameter_key')}:{cell.get('column_key')}": cell for cell in cells}
+            if notes is not None:
+                self._notes = list(notes)
+            elif sheet_changed:
+                self._notes = []
+            if layout is not None:
+                self._layout = dict(layout)
+            elif sheet_changed:
+                self._layout = {}
+            if sheet_changed:
+                self._apply_saved_type()
+            if catalog and (sheet_changed or self._reselect):
+                persist_defaults = not self._stored_selection(self.current_type())
+                self._restore_or_apply_type()
+                self._reselect = False
+        finally:
+            self._loading = False
         self._rebuild()
         self._refresh_actions()
         self.empty.setVisible(catalog is None)
+        if persist_defaults and catalog:
+            self._emit_layout()
 
     def set_notes(self, notes: list[dict]) -> None:
         self._notes = list(notes)
         self._rebuild()
         self._refresh_actions()
+
+    def set_saved_reports(self, reports: list[dict], selected_id: str | None = None) -> None:
+        self._saved_reports = list(reports)
+        current = selected_id if selected_id is not None else str(self.saved_combo.currentData() or "")
+        self.saved_combo.blockSignals(True)
+        self.saved_combo.clear()
+        self.saved_combo.addItem("Черновик листа", "")
+        for item in self._saved_reports:
+            self.saved_combo.addItem(item.get("name") or "Отчёт", item.get("id"))
+        index = self.saved_combo.findData(current)
+        self.saved_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.saved_combo.blockSignals(False)
+        self._refresh_auto_save_hint()
+
+    def current_saved_report_id(self) -> str:
+        return str(self.saved_combo.currentData() or "")
+
+    def layout_payload(self) -> dict:
+        params, cols = self._selected_keys()
+        return {
+            "report_type": self.current_type(),
+            "parameter_keys": params,
+            "column_keys": cols,
+            "notes": list(self._notes),
+        }
 
     def current_sheet_id(self) -> str:
         return str(self.sheet_combo.currentData() or "")
@@ -511,36 +670,117 @@ class ReportPage(QWidget):
         self.type_combo.blockSignals(False)
         self._reselect = True
         if self._catalog is not None:
-            self._apply_type_selection()
+            persist_defaults = not self._stored_selection(self.current_type())
+            self._restore_or_apply_type()
             self._reselect = False
             self._rebuild()
             self._refresh_actions()
+            if persist_defaults:
+                self._emit_layout()
 
     def _type_changed(self) -> None:
-        if self._catalog is None:
+        if self._loading or self._catalog is None:
             return
-        self._apply_type_selection()
+        self._restore_or_apply_type()
         self._rebuild()
         self._refresh_actions()
+        self._emit_layout()
+
+    def _apply_saved_type(self) -> None:
+        kind = str((self._layout or {}).get("report_type") or "")
+        if not kind:
+            return
+        index = self.type_combo.findData(kind)
+        if index < 0:
+            return
+        self.type_combo.blockSignals(True)
+        self.type_combo.setCurrentIndex(index)
+        self.type_combo.blockSignals(False)
+
+    def _stored_selection(self, report_type: str | None = None) -> dict | None:
+        kind = str(report_type or self.current_type() or "custom")
+        stored = ((self._layout or {}).get("by_type") or {}).get(kind)
+        return stored if isinstance(stored, dict) else None
+
+    def _restore_or_apply_type(self) -> None:
+        stored = self._stored_selection()
+        if stored is not None:
+            self._included_params = {str(key) for key in stored.get("parameter_keys") or [] if key}
+            self._included_cols = {str(key) for key in stored.get("column_keys") or [] if key}
+            return
+        self._apply_type_selection()
 
     def _apply_type_selection(self) -> None:
-        catalog = self._catalog or {}
-        parameters = [item for item in catalog.get("parameters") or [] if item.get("row_kind") == "editable" and item.get("key")]
-        columns = [item for item in catalog.get("columns") or [] if item.get("key")]
-        kind = self.current_type()
-        if kind == "full":
-            self._included_params = {item["key"] for item in parameters}
-            self._included_cols = {item["key"] for item in columns}
+        self._included_params, self._included_cols = included_report_selection(
+            self._catalog, list(self._cells.values()), self.current_type()
+        )
+
+    def apply_named_report(self, report: dict) -> None:
+        self._loading = True
+        try:
+            kind = str(report.get("report_type") or "custom")
+            index = self.type_combo.findData(kind)
+            if index >= 0:
+                self.type_combo.blockSignals(True)
+                self.type_combo.setCurrentIndex(index)
+                self.type_combo.blockSignals(False)
+            self._included_params = {str(key) for key in report.get("parameter_keys") or [] if key}
+            self._included_cols = {str(key) for key in report.get("column_keys") or [] if key}
+            self._notes = list(report.get("notes") or [])
+            by_type = dict((self._layout or {}).get("by_type") or {})
+            by_type[kind] = {
+                "parameter_keys": list(self._included_params),
+                "column_keys": list(self._included_cols),
+            }
+            self._layout = {"report_type": kind, "by_type": by_type}
+        finally:
+            self._loading = False
+        self._rebuild()
+        self._refresh_actions()
+        self._refresh_auto_save_hint()
+
+    def _emit_layout(self) -> None:
+        if self._loading:
             return
-        if kind == "short":
-            self._included_params = {item["key"] for item in parameters if item["key"] in _SHORT_PARAMETER_KEYS}
-            self._included_cols = {item["key"] for item in columns if item.get("kind") in {"stage", "pku", "zku"}}
+        sheet_id = self.current_sheet_id() or self._sheet_id
+        if not sheet_id:
             return
-        param_keys = {item["key"] for item in parameters}
-        col_keys = {item["key"] for item in columns}
-        saved = [cell for cell in self._cells.values() if _saved_change(cell)]
-        self._included_params = {cell.get("parameter_key") for cell in saved if cell.get("parameter_key") in param_keys}
-        self._included_cols = {cell.get("column_key") for cell in saved if cell.get("column_key") in col_keys}
+        payload = self.layout_payload()
+        by_type = dict((self._layout or {}).get("by_type") or {})
+        by_type[payload["report_type"]] = {
+            "parameter_keys": payload["parameter_keys"],
+            "column_keys": payload["column_keys"],
+        }
+        self._layout = {"report_type": payload["report_type"], "by_type": by_type}
+        self.layout_changed.emit(sheet_id, payload)
+        self._refresh_auto_save_hint()
+
+    def _refresh_auto_save_hint(self) -> None:
+        if self.current_saved_report_id():
+            self.auto_save_hint.setText("Изменения пишутся в выбранный сохранённый отчёт")
+        else:
+            self.auto_save_hint.setText("Черновик листа сохраняется автоматически")
+
+    def _saved_report_changed(self) -> None:
+        if self._loading:
+            return
+        report_id = self.current_saved_report_id()
+        if report_id:
+            self.open_saved_report_requested.emit(report_id)
+            return
+        sheet_id = self.current_sheet_id()
+        if sheet_id:
+            self.preview_requested.emit(sheet_id, self.current_type())
+        self._refresh_auto_save_hint()
+
+    def _prompt_save_report(self) -> None:
+        sheet_id = self.current_sheet_id() or self._sheet_id
+        if not sheet_id:
+            return
+        text, ok = QInputDialog.getText(self, "Сохранить отчёт", "Название отчёта")
+        if not ok or not text.strip():
+            return
+        self.save_named_report_requested.emit(sheet_id, text.strip(), self.layout_payload())
 
     def _sheet_changed(self) -> None:
         sheet_id = self.current_sheet_id()
@@ -551,6 +791,7 @@ class ReportPage(QWidget):
         ready = bool(self._included_params and self._included_cols and self._catalog)
         self.preview_btn.setDisabled(not ready)
         self.export_btn.setDisabled(self._busy or not ready)
+        self.pdf_btn.setDisabled(self._busy or not ready)
         self.issue_btn.setDisabled(self._busy or not self._catalog)
         self.note_btn.setDisabled(self._busy or self._current_cell_ref() is None)
 
@@ -679,11 +920,13 @@ class ReportPage(QWidget):
         self._toggle_keys(self._all_parameter_keys(), self._included_params)
         self._rebuild()
         self._refresh_actions()
+        self._emit_layout()
 
     def _toggle_section(self, key: str) -> None:
         self._toggle_keys(self._section_descendants.get(key, []), self._included_params)
         self._rebuild()
         self._refresh_actions()
+        self._emit_layout()
 
     def _toggle_parameter(self, key: str) -> None:
         if key in self._included_params:
@@ -692,6 +935,7 @@ class ReportPage(QWidget):
             self._included_params.add(key)
         self._rebuild()
         self._refresh_actions()
+        self._emit_layout()
 
     def _toggle_header_column(self, logical_index: int) -> None:
         columns = (self._catalog or {}).get("columns") or []
@@ -703,12 +947,21 @@ class ReportPage(QWidget):
         columns = (self._catalog or {}).get("columns") or []
         index = logical_index - 3
         for group in column_groups(columns):
-            if group.get("kind") != "stage":
-                continue
             if group["start"] <= index < group["start"] + len(group["keys"]):
-                self._toggle_keys([key for key in group["keys"] if key], self._included_cols)
+                keys = [str(key) for key in group["keys"] if key]
+                if group.get("kind") == "stage":
+                    keys = stage_column_keys(columns)
+                turning_on = bool(keys) and not all(key in self._included_cols for key in keys)
+                self._toggle_keys(keys, self._included_cols)
+                if group.get("kind") == "stage" and turning_on:
+                    self._included_cols.difference_update(
+                        str(item.get("key") or "")
+                        for item in columns
+                        if is_chamber_column(item) and item.get("key")
+                    )
                 self._rebuild()
                 self._refresh_actions()
+                self._emit_layout()
                 return
 
     def _toggle_column(self, key: str) -> None:
@@ -718,6 +971,7 @@ class ReportPage(QWidget):
             self._included_cols.add(key)
         self._rebuild()
         self._refresh_actions()
+        self._emit_layout()
 
     def _selected_keys(self) -> tuple[list[str], list[str]]:
         catalog = self._catalog or {}
@@ -866,11 +1120,11 @@ class ReportPage(QWidget):
     def _forget_preview_window(self, window: QDialog) -> None:
         self._preview_windows = [item for item in self._preview_windows if item is not window]
 
-    def _export(self) -> None:
+    def _export(self, output_format: str = "docx") -> None:
         params, cols = self._selected_keys()
         sheet_id = self.current_sheet_id()
         if sheet_id and params and cols:
-            self.export_requested.emit(sheet_id, params, cols)
+            self.export_requested.emit(sheet_id, params, cols, output_format, self.current_type())
 
     def _note_map(self) -> dict[tuple[str, str], list[int]]:
         mapping: dict[tuple[str, str], list[int]] = {}

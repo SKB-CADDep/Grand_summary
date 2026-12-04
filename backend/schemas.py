@@ -54,6 +54,8 @@ class ObjectOut(BaseModel):
     last_edited_by: str | None = None
     started_by: str | None = None
     sheet_count: int = 0
+    recent_summary: str = ""
+    subscribed: bool = False
 
 
 class WorkbookCreate(BaseModel):
@@ -172,6 +174,7 @@ class CellSnap(BaseModel):
     hyperlink: str | None = None
     locked: bool = False
     excel_highlight: bool = False
+    unified: bool | None = None
 
 
 class ChangeSnap(BaseModel):
@@ -195,6 +198,7 @@ class SessionRestoreRequest(BaseModel):
     remove_change_ids: list[str] = []
     clear_keys: list[CellSnap] = []
     add_changes: list[ChangeSnap] = []
+    report_notes: list[dict] | None = None
 
 
 class CatalogResponse(BaseModel):
@@ -206,6 +210,43 @@ class CatalogResponse(BaseModel):
     extra_parameters: list[dict] = []
     parameter_overrides: dict = {}
     deleted_parameters: list[str] = []
+
+
+class ReportLayoutIn(BaseModel):
+    report_type: str = "custom"
+    parameter_keys: list[str] = Field(default_factory=list)
+    column_keys: list[str] = Field(default_factory=list)
+
+
+class SavedReportOut(BaseModel):
+    id: str
+    root_workbook_id: str
+    sheet_id: str
+    name: str
+    report_type: str
+    parameter_keys: list[str] = Field(default_factory=list)
+    column_keys: list[str] = Field(default_factory=list)
+    notes: list[dict] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+    created_by: str = ""
+
+
+class SavedReportCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    sheet_id: str
+    report_type: str = "custom"
+    parameter_keys: list[str] = Field(default_factory=list)
+    column_keys: list[str] = Field(default_factory=list)
+    notes: list[dict] = Field(default_factory=list)
+
+
+class SavedReportUpdate(BaseModel):
+    name: str | None = None
+    report_type: str | None = None
+    parameter_keys: list[str] | None = None
+    column_keys: list[str] | None = None
+    notes: list[dict] | None = None
 
 
 class ReportNoteOut(BaseModel):
@@ -236,6 +277,7 @@ class WorkbookOut(BaseModel):
     cells: list[CellOut]
     unsaved_count: int = 0
     report_notes: list[ReportNoteOut] = Field(default_factory=list)
+    report_layout: dict = Field(default_factory=dict)
 
 
 class SheetCompareOut(BaseModel):
@@ -307,12 +349,18 @@ class ReportTableExportRequest(BaseModel):
     selected_parameter_keys: list[str] = Field(default_factory=list)
     selected_column_keys: list[str] = Field(default_factory=list)
     table_number: int = Field(default=1, ge=1)
+    output_format: str = Field(default="docx")
+    report_type: str = Field(default="custom")
 
 
 class ReportNoteCreateRequest(BaseModel):
     parameter_key: str
     column_key: str
     text: str = Field(min_length=1)
+
+
+class ReportNotesReplaceRequest(BaseModel):
+    notes: list[dict] = Field(default_factory=list)
 
 
 class ChangelogResponse(BaseModel):
@@ -372,6 +420,10 @@ class NotificationSettingsOut(BaseModel):
 class NotificationSettingsIn(BaseModel):
     watch_my_cells: bool = True
     objects: list[NotificationObjectSetting] = Field(default_factory=list)
+
+
+class ObjectSubscriptionIn(BaseModel):
+    subscribed: bool
 
 
 class TriangleSourceCell(BaseModel):

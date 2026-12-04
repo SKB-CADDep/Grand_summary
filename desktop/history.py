@@ -17,6 +17,8 @@ def snap_cells(cells: list[dict]) -> list[dict]:
             "status": cell.get("status") or "empty",
             "hyperlink": cell.get("hyperlink"),
             "locked": bool(cell.get("locked")),
+            "unified": bool(cell.get("unified")),
+            "excel_highlight": bool(cell.get("excel_highlight")),
         }
         for cell in cells
     ]
@@ -24,16 +26,19 @@ def snap_cells(cells: list[dict]) -> list[dict]:
 
 def take_snap(workbook: dict | None, catalog: dict | None, extra: dict | None = None) -> dict:
     extra = extra or {}
+    book = workbook or {}
     return {
-        "cells": snap_cells((workbook or {}).get("cells") or []),
+        "cells": snap_cells(book.get("cells") or []),
         "extra_columns": (catalog or {}).get("extra_columns") or [],
         "column_overrides": (catalog or {}).get("column_overrides") or {},
         "deleted_columns": (catalog or {}).get("deleted_columns") or [],
         "extra_parameters": (catalog or {}).get("extra_parameters") or [],
         "parameter_overrides": (catalog or {}).get("parameter_overrides") or {},
         "deleted_parameters": (catalog or {}).get("deleted_parameters") or [],
+        "report_notes": extra.get("report_notes") if extra.get("report_notes") is not None else book.get("report_notes") or [],
         "changeIds": extra.get("changeIds") or [],
         "changes": extra.get("changes") or [],
+        "sheetId": book.get("id"),
     }
 
 

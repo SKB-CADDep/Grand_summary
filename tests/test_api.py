@@ -840,8 +840,53 @@ def test_export_report_table_docx(client):
         [paragraph.text for paragraph in document.paragraphs]
         + [cell.text for table in document.tables for row in table.rows for cell in row.cells]
     )
-    assert "Таблица 7 – Данные по направляющим лопаткам и диафрагмам ступеней ЦСД турбины К-200 ТЭЦ-1 (T-101)" in document_text
+    assert "Таблица 1 – Данные по диафрагмам и направляющим лопаткам турбины К-200 ТЭЦ-1 ст.3." in document_text
+    assert "Таблица 2" not in document_text
     assert "(L')" not in height.cells[0].text
+
+
+def test_export_report_table_merges_adjacent_equal_values(client):
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    from src.services.report_generation import adjacent_equal_spans
+
+    assert adjacent_equal_spans(["150", "150", "200", "150", None, ""]) == [(0, 1)]
+    assert adjacent_equal_spans(["", "", "12"]) == []
+
+    objects = client.get("/api/objects").json()
+    workbook_id = client.post("/api/workbooks", json={"object_id": objects[0]["id"]}).json()["id"]
+    sheet_id = client.post(f"/api/workbooks/{workbook_id}/sheets", json={"name": "Лист ИД"}).json()["id"]
+    for column, value in (("s1", "150"), ("s2", "150"), ("s3", "200"), ("s4", "150")):
+        response = client.post(
+            f"/api/workbooks/{sheet_id}/cells/r010/{column}/confirm",
+            json={"value": value, "comment": "Выдача"},
+        )
+        assert response.status_code == 200, response.text
+    exported = client.post(
+        f"/api/workbooks/{sheet_id}/export-report-table",
+        json={
+            "selected_parameter_keys": ["r010"],
+            "selected_column_keys": ["s1", "s2", "s3", "s4"],
+            "table_number": 1,
+        },
+    )
+    assert exported.status_code == 200, exported.text
+    table = Document(BytesIO(exported.content)).tables[0]
+    height = next(row for row in table.rows if row.cells[0].text == "Высота сопловой лопатки")
+    data_cells = height.cells[3:]
+    first = data_cells[0]._tc
+    span = first.tcPr.find(qn("w:gridSpan"))
+    assert span is not None
+    assert span.get(qn("w:val")) == "2"
+    assert "150" in data_cells[0].text
+    assert data_cells[0]._tc is data_cells[1]._tc
+    assert data_cells[2]._tc is not data_cells[0]._tc
+    assert "200" in data_cells[2].text
+    third_span = data_cells[2]._tc.tcPr.find(qn("w:gridSpan"))
+    assert third_span is None
+    assert data_cells[3]._tc is not data_cells[0]._tc
+    assert "150" in data_cells[3].text
 
 
 def test_report_notes_are_numbered_by_creation_and_exported(client):
@@ -898,6 +943,87 @@ def test_report_notes_are_numbered_by_creation_and_exported(client):
     assert "*1 Первое примечание" not in only_captions
 
 
+def test_report_layout_and_named_report_persist_per_sheet(client):
+    objects = client.get("/api/objects").json()
+    workbook_id = client.post("/api/workbooks", json={"object_id": objects[0]["id"]}).json()["id"]
+    sheet_a = client.post(f"/api/workbooks/{workbook_id}/sheets", json={"name": "Лист А"}).json()["id"]
+    sheet_b = client.post(f"/api/workbooks/{workbook_id}/sheets", json={"name": "Лист Б"}).json()["id"]
+    client.post(
+        f"/api/workbooks/{sheet_a}/report-notes",
+        json={"parameter_key": "r010", "column_key": "s1", "text": "Заметка А"},
+    )
+    layout_a = client.put(
+        f"/api/workbooks/{sheet_a}/report-layout",
+        json={"report_type": "custom", "parameter_keys": ["r010"], "column_keys": ["s1"]},
+    )
+    assert layout_a.status_code == 200, layout_a.text
+    layout_b = client.put(
+        f"/api/workbooks/{sheet_b}/report-layout",
+        json={"report_type": "short", "parameter_keys": ["r047"], "column_keys": ["s2"]},
+    )
+    assert layout_b.status_code == 200, layout_b.text
+    book_a = client.get(f"/api/workbooks/{sheet_a}").json()
+    book_b = client.get(f"/api/workbooks/{sheet_b}").json()
+    assert [item["text"] for item in book_a["report_notes"]] == ["Заметка А"]
+    assert book_b["report_notes"] == []
+    assert book_a["report_layout"]["report_type"] == "custom"
+    assert book_a["report_layout"]["by_type"]["custom"]["parameter_keys"] == ["r010"]
+    assert book_b["report_layout"]["report_type"] == "short"
+    assert book_b["report_layout"]["by_type"]["short"]["column_keys"] == ["s2"]
+    created = client.post(
+        f"/api/workbooks/{workbook_id}/saved-reports",
+        json={
+            "name": "Записка по А",
+            "sheet_id": sheet_a,
+            "report_type": "custom",
+            "parameter_keys": ["r010"],
+            "column_keys": ["s1"],
+            "notes": book_a["report_notes"],
+        },
+    )
+    assert created.status_code == 200, created.text
+    report = created.json()
+    assert report["name"] == "Записка по А"
+    listed = client.get(f"/api/workbooks/{sheet_b}/saved-reports")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["id"] == report["id"]
+    extra = client.post(
+        f"/api/workbooks/{sheet_a}/report-notes",
+        json={"parameter_key": "r010", "column_key": "s2", "text": "Ещё к записке"},
+    )
+    notes = extra.json()
+    updated = client.patch(
+        f"/api/workbooks/{workbook_id}/saved-reports/{report['id']}",
+        json={"notes": notes},
+    )
+    assert updated.status_code == 200, updated.text
+    assert [item["text"] for item in updated.json()["notes"]] == ["Заметка А", "Ещё к записке"]
+    restored = client.put(
+        f"/api/workbooks/{sheet_a}/report-notes",
+        json={"notes": updated.json()["notes"]},
+    )
+    assert restored.status_code == 200, restored.text
+    assert [item["text"] for item in restored.json()] == ["Заметка А", "Ещё к записке"]
+
+
+def test_report_table_uses_needed_width_and_caps_stage_columns():
+    from src.services.report_generation import (
+        _PAGE_CONTENT_TWIPS,
+        _STAGE_WIDTH,
+        _column_widths,
+        _max_stage_columns,
+    )
+
+    assert _max_stage_columns() == 15
+    narrow = _column_widths(3)
+    assert narrow[3:] == [_STAGE_WIDTH, _STAGE_WIDTH, _STAGE_WIDTH]
+    assert sum(narrow) < _PAGE_CONTENT_TWIPS
+    full = _column_widths(15)
+    assert len(full) == 18
+    assert sum(full) == _PAGE_CONTENT_TWIPS
+    assert min(full[3:]) >= _STAGE_WIDTH
+
+
 def test_export_report_table_docx_splits_wide_stage_tables(client):
     from docx import Document
 
@@ -936,10 +1062,64 @@ def test_export_report_table_docx_splits_wide_stage_tables(client):
         assert height.cells[2].text == "мм"
     assert seen_labels[0] == "1"
     assert seen_labels.count("1") == 1
+    captions = [paragraph.text for paragraph in document.paragraphs if paragraph.text]
+    assert captions[0].startswith("Таблица 1 – Данные по диафрагмам и направляющим лопаткам")
+    assert any(text.startswith("Продолжение таблицы 1") for text in captions)
     assert f"ст.{extra_needed + 39}" in seen_labels
-    captions = [paragraph.text for paragraph in document.paragraphs]
-    assert any("Таблица 7 –" in text for text in captions)
-    assert "Продолжение таблицы 7" in captions
+
+
+def test_export_report_splits_into_two_named_tables_and_pdf(client):
+    from docx import Document
+
+    from src.services.stage_marks import STAGE_MARK_KEY
+
+    objects = client.get("/api/objects").json()
+    workbook_id = client.post("/api/workbooks", json={"object_id": objects[0]["id"]}).json()["id"]
+    sheet_id = client.post(f"/api/workbooks/{workbook_id}/sheets", json={"name": "Лист ИД"}).json()["id"]
+    assert client.post(
+        f"/api/workbooks/{sheet_id}/cells/{STAGE_MARK_KEY}/s1/confirm",
+        json={"value": "СД", "comment": "Структурное обозначение ступени"},
+    ).status_code == 200
+    assert client.post(
+        f"/api/workbooks/{sheet_id}/cells/{STAGE_MARK_KEY}/s2/confirm",
+        json={"value": "ЦВД-1 (лев.)", "comment": "Структурное обозначение ступени"},
+    ).status_code == 200
+    response = client.post(
+        f"/api/workbooks/{sheet_id}/export-report-table",
+        json={
+            "selected_parameter_keys": ["r010", "r047"],
+            "selected_column_keys": ["s1", "s2"],
+            "report_type": "short",
+        },
+    )
+    assert response.status_code == 200, response.text
+    document = Document(BytesIO(response.content))
+    assert len(document.tables) == 2
+    from datetime import date
+
+    appendix = document.sections[0].header.paragraphs[0].text
+    assert appendix == (
+        f"Приложение 1 - ИД по ПЧ турбины К-200 ТЭЦ-1 от {date.today().strftime('%d.%m.%Y')}"
+    )
+    assert document.sections[0].header.paragraphs[0].alignment is not None
+    captions = [paragraph.text for paragraph in document.paragraphs if paragraph.text.startswith("Таблица")]
+    assert captions[0] == (
+        "Таблица 1 – Данные по диафрагмам и направляющим лопаткам СД, ЦВД-1 (лев.) турбины К-200 ТЭЦ-1 ст.3."
+    )
+    assert captions[1] == (
+        "Таблица 2 – Данные по дискам и рабочим лопаткам СД, ЦВД-1 (лев.) турбины К-200 ТЭЦ-1 ст.3."
+    )
+    pdf = client.post(
+        f"/api/workbooks/{sheet_id}/export-report-table",
+        json={
+            "selected_parameter_keys": ["r010", "r047"],
+            "selected_column_keys": ["s1", "s2"],
+            "output_format": "pdf",
+        },
+    )
+    assert pdf.status_code == 200, pdf.text
+    assert pdf.headers["content-type"].startswith("application/pdf")
+    assert pdf.content.startswith(b"%PDF")
 
 
 def _workbook_id(client) -> str:
@@ -1349,6 +1529,53 @@ def test_notification_settings_can_mute_object_and_my_cells(client):
     assert maria_notes[0]["author"] == "petr"
 
 
+def test_object_author_gets_all_notifications_and_recent_summary(client):
+    object_id = client.get("/api/objects").json()[0]["id"]
+    opened = client.post("/api/workbooks", json={"object_id": object_id}, headers={"X-Remote-User": "ivan"})
+    assert opened.status_code == 200, opened.text
+    workbook_id = opened.json()["id"]
+    listed = client.get("/api/objects", headers={"X-Remote-User": "ivan"}).json()
+    row = next(item for item in listed if item["id"] == object_id)
+    assert row["subscribed"] is True
+    assert "Начата работа" in row["recent_summary"]
+    settings = client.get("/api/notification-settings", headers={"X-Remote-User": "ivan"}).json()
+    object_row = next(item for item in settings["objects"] if item["object_id"] == object_id)
+    assert object_row["watch_all_cells"] is True
+    changed = client.post(
+        f"/api/workbooks/{workbook_id}/cells/r010/s1/confirm",
+        json={"value": "55", "comment": "Пётр без участия Ивана"},
+        headers={"X-Remote-User": "petr"},
+    )
+    assert changed.status_code == 200, changed.text
+    ivan_notes = client.get("/api/notifications", headers={"X-Remote-User": "ivan"}).json()
+    assert ivan_notes
+    issued = client.post(
+        f"/api/workbooks/{workbook_id}/issue-version",
+        json={"issued_kind": "preliminary"},
+        headers={"X-Remote-User": "petr"},
+    )
+    assert issued.status_code == 200, issued.text
+    listed = client.get("/api/objects", headers={"X-Remote-User": "ivan"}).json()
+    row = next(item for item in listed if item["id"] == object_id)
+    assert "Выдана версия" in row["recent_summary"]
+    ivan_notes = client.get("/api/notifications", headers={"X-Remote-User": "ivan"}).json()
+    assert any("выдана версия" in (item.get("message") or "").casefold() for item in ivan_notes)
+    unsub = client.patch(
+        f"/api/objects/{object_id}/subscription",
+        json={"subscribed": False},
+        headers={"X-Remote-User": "ivan"},
+    )
+    assert unsub.status_code == 200, unsub.text
+    assert unsub.json()["subscribed"] is False
+    sub = client.patch(
+        f"/api/objects/{object_id}/subscription",
+        json={"subscribed": True},
+        headers={"X-Remote-User": "maria"},
+    )
+    assert sub.status_code == 200
+    assert sub.json()["subscribed"] is True
+
+
 def test_acl_forbidden(client, tmp_path, monkeypatch):
     acl_file = tmp_path / "acl.json"
     acl_file.write_text('{"editors": ["boss"], "readers": ["guest"]}', encoding="utf-8")
@@ -1625,6 +1852,8 @@ def test_excel_sheets_become_change_journal_and_orange_can_be_cleared(client):
         "Изменение листа «15.03.2026»",
         "Изменение листа «01.04.2026»",
     ]
+    user_journal = client.get("/api/journal", params={"workbook_id": main["id"]}).json()
+    assert not any("Изменение листа" in (item.get("comment") or "") for item in user_journal)
     assert [item["new_value"] for item in main_history] == ["120", "130", "140"]
 
     first_cells = {
@@ -1692,6 +1921,14 @@ def test_excel_sheets_become_change_journal_and_orange_can_be_cleared(client):
     }
     assert middle_after[("r010", "s1")]["excel_highlight"] is False
     assert middle_after[("r010", "s1")]["value"] == "130"
+    confirmed = client.post(
+        f"/api/workbooks/{main['id']}/cells/r010/s1/confirm",
+        json={"value": "141", "comment": "Правка в программе"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    user_journal = client.get("/api/journal").json()
+    assert any(item.get("comment") == "Правка в программе" for item in user_journal)
+    assert not any("Изменение листа" in (item.get("comment") or "") for item in user_journal)
 
 
 def test_history_compare_uses_tabs_range_and_or(client):
@@ -2070,6 +2307,7 @@ def test_issued_sheet_is_frozen_and_its_copy_hides_old_changes(client):
     cleared_sheet = client.get(f"/api/workbooks/{journal_id}").json()
     assert cleared_sheet["is_issued"] is False
     assert cleared_sheet["issued_kind"] == ""
+    assert cleared_sheet["show_change_highlight"] is True
 
 
 def test_import_excel_rejects_xls(client):
@@ -2428,6 +2666,8 @@ def test_issue_version_snapshots_main_and_resets_highlight(client):
         for cell in client.get(f"/api/workbooks/{issued['id']}").json()["cells"]
     }
     assert issued_cells[("r010", "s1")]["value"] == "120"
+    assert issued_cells[("r010", "s1")]["excel_highlight"] is True
+    assert issued["show_change_highlight"] is False
     history = client.get(f"/api/workbooks/{issued['id']}/cells/r010/s1/history").json()
     assert [item["comment"] for item in history] == ["Первая правка"]
     denied = client.post(
@@ -2458,6 +2698,35 @@ def test_issue_version_snapshots_main_and_resets_highlight(client):
     assert refreshed[("r010", "s1")]["value"] == "140"
     main_history = client.get(f"/api/workbooks/{root_id}/cells/r010/s1/history").json()
     assert [item["comment"] for item in main_history] == ["Первая правка", "После выдачи"]
+
+
+def test_unissue_shows_change_highlight_again(client):
+    root_id = _workbook_id(client)
+    saved = client.post(
+        f"/api/workbooks/{root_id}/cells/r010/s1/confirm",
+        json={"value": "120", "comment": "Перед выдачей"},
+    )
+    assert saved.status_code == 200, saved.text
+    issued = client.post(f"/api/workbooks/{root_id}/issue-version", json={"issued_kind": "preliminary"})
+    assert issued.status_code == 200, issued.text
+    issued_id = issued.json()["issued_sheet_id"]
+    frozen = client.get(f"/api/workbooks/{issued_id}").json()
+    assert frozen["is_issued"] is True
+    assert frozen["show_change_highlight"] is False
+    frozen_cells = {(cell["parameter_key"], cell["column_key"]): cell for cell in frozen["cells"]}
+    assert frozen_cells[("r010", "s1")]["excel_highlight"] is True
+
+    cleared = client.patch(
+        f"/api/workbooks/{root_id}/sheets/{issued_id}/issued",
+        json={"issued": False},
+    )
+    assert cleared.status_code == 200, cleared.text
+    sheet = client.get(f"/api/workbooks/{issued_id}").json()
+    assert sheet["is_issued"] is False
+    assert sheet["show_change_highlight"] is True
+    cells = {(cell["parameter_key"], cell["column_key"]): cell for cell in sheet["cells"]}
+    assert cells[("r010", "s1")]["excel_highlight"] is True
+    assert cells[("r010", "s1")]["value"] == "120"
 
 
 def test_import_excel_matches_short_labels_and_preamble(client):

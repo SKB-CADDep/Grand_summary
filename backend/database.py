@@ -105,6 +105,20 @@ def _migrate_sqlite() -> None:
         "ALTER TABLE workbooks ADD COLUMN show_change_highlight BOOLEAN DEFAULT 1",
         "ALTER TABLE workbooks ADD COLUMN issued_snapshot_json TEXT DEFAULT '[]'",
         "ALTER TABLE workbooks ADD COLUMN report_notes_json TEXT DEFAULT '[]'",
+        "ALTER TABLE workbooks ADD COLUMN report_layout_json TEXT DEFAULT '{}'",
+        "CREATE TABLE IF NOT EXISTS saved_reports ("
+        "id VARCHAR(36) PRIMARY KEY, "
+        "root_workbook_id VARCHAR(36) NOT NULL, "
+        "sheet_id VARCHAR(36) NOT NULL, "
+        "name VARCHAR(255) NOT NULL, "
+        "report_type VARCHAR(32) NOT NULL DEFAULT 'custom', "
+        "parameter_keys_json TEXT NOT NULL DEFAULT '[]', "
+        "column_keys_json TEXT NOT NULL DEFAULT '[]', "
+        "notes_json TEXT NOT NULL DEFAULT '[]', "
+        "created_at DATETIME, "
+        "updated_at DATETIME, "
+        "created_by VARCHAR(128) DEFAULT ''"
+        ")",
         "ALTER TABLE cells ADD COLUMN locked BOOLEAN DEFAULT 0",
         "ALTER TABLE cells ADD COLUMN unified BOOLEAN DEFAULT 0",
         "ALTER TABLE cells ADD COLUMN excel_highlight BOOLEAN DEFAULT 0",

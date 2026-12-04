@@ -66,6 +66,11 @@ class ApiClient:
     def objects(self) -> list[dict]:
         return self._json(self._http.get("/api/objects"))
 
+    def subscribe_object(self, object_id: str, subscribed: bool) -> dict:
+        return self._json(
+            self._http.patch(f"/api/objects/{object_id}/subscription", json={"subscribed": subscribed})
+        )
+
     def create_object(self, body: dict) -> dict:
         return self._json(self._http.post("/api/objects", json=body))
 
@@ -245,7 +250,47 @@ class ApiClient:
     def delete_report_note(self, workbook_id: str, note_id: str) -> list:
         return self._json(self._http.delete(f"/api/workbooks/{workbook_id}/report-notes/{note_id}"))
 
-    def export_report_table(self, workbook_id: str, parameter_keys: list[str], column_keys: list[str], table_number: int = 1) -> bytes:
+    def replace_report_notes(self, workbook_id: str, notes: list) -> list:
+        return self._json(
+            self._http.put(f"/api/workbooks/{workbook_id}/report-notes", json={"notes": notes})
+        )
+
+    def save_report_layout(
+        self,
+        workbook_id: str,
+        report_type: str,
+        parameter_keys: list[str],
+        column_keys: list[str],
+    ) -> dict:
+        return self._json(
+            self._http.put(
+                f"/api/workbooks/{workbook_id}/report-layout",
+                json={
+                    "report_type": report_type,
+                    "parameter_keys": parameter_keys,
+                    "column_keys": column_keys,
+                },
+            )
+        )
+
+    def saved_reports(self, workbook_id: str) -> list:
+        return self._json(self._http.get(f"/api/workbooks/{workbook_id}/saved-reports"))
+
+    def create_saved_report(self, workbook_id: str, body: dict) -> dict:
+        return self._json(self._http.post(f"/api/workbooks/{workbook_id}/saved-reports", json=body))
+
+    def update_saved_report(self, workbook_id: str, report_id: str, body: dict) -> dict:
+        return self._json(self._http.patch(f"/api/workbooks/{workbook_id}/saved-reports/{report_id}", json=body))
+
+    def export_report_table(
+        self,
+        workbook_id: str,
+        parameter_keys: list[str],
+        column_keys: list[str],
+        table_number: int = 1,
+        output_format: str = "docx",
+        report_type: str = "custom",
+    ) -> bytes:
         return self._bytes(
             self._http.post(
                 f"/api/workbooks/{workbook_id}/export-report-table",
@@ -253,6 +298,8 @@ class ApiClient:
                     "selected_parameter_keys": parameter_keys,
                     "selected_column_keys": column_keys,
                     "table_number": table_number,
+                    "output_format": output_format,
+                    "report_type": report_type,
                 },
             )
         )

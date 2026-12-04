@@ -733,27 +733,50 @@ class NotificationsDialog(QDialog):
 
 
 class NotificationSettingsDialog(QDialog):
+    COLUMN_TIPS = (
+        "Название объекта, у которого уже есть сводка.",
+        "Нажмите галочку, чтобы получать уведомления по этому объекту. Снимите галочку — объект выключен, письма по нему не приходят.",
+        "Нажмите галочку, чтобы получать уведомления, когда кто-то меняет ячейки, которые вы меняли раньше.",
+        "Нажмите галочку, чтобы получать уведомления о любых изменениях ячеек этого объекта, не только ваших.",
+    )
+
     def __init__(self, settings: dict, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Настройка уведомлений")
         configure_independent_window(self)
-        self.resize(820, 480)
+        self.resize(860, 500)
         layout = QVBoxLayout(self)
         intro = QLabel(
             "По умолчанию приходят уведомления, если кто-то изменил ячейку, которую вы меняли раньше. "
             "Можно отключить это правило целиком или настроить каждый объект со сводкой отдельно: "
-            "выключить объект, оставить только свои ячейки или получать все изменения ячеек."
+            "выключить объект, оставить только свои ячейки или получать все изменения ячеек.\n"
+            "В таблице нажмите галочку, чтобы включить правило, или снимите её, чтобы выключить. "
+            "Наведите указатель на заголовок столбца — там написано, что означает каждый столбец отметок."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.watch_mine = QCheckBox("Уведомлять об изменениях ячеек, которые я менял ранее")
         self.watch_mine.setChecked(bool(settings.get("watch_my_cells", True)))
+        self.watch_mine.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.watch_mine.setToolTip(
+            "Нажмите галочку, чтобы включить общее правило. Снимите — не уведомлять о «своих» ячейках, пока для объекта не включён столбец «Все изменения»."
+        )
         layout.addWidget(self.watch_mine)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Объект", "Уведомления", "Мои ячейки", "Все изменения"])
+        for index, title in enumerate(["Объект", "Уведомления", "Мои ячейки", "Все изменения"]):
+            header = QTableWidgetItem(title)
+            header.setToolTip(self.COLUMN_TIPS[index])
+            self.table.setHorizontalHeaderItem(index, header)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setToolTip("Наведите на название столбца, чтобы прочитать, что означает эта отметка.")
+        header.setSectionsClickable(True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         layout.addWidget(self.table, 1)
         self._object_rows: list[dict] = []
         for item in settings.get("objects") or []:
@@ -769,18 +792,23 @@ class NotificationSettingsDialog(QDialog):
         layout.addWidget(buttons)
         self.watch_mine.toggled.connect(self._sync_object_defaults)
 
+    def _mark_box(self, text: str, checked: bool, tip: str) -> QCheckBox:
+        box = QCheckBox(text)
+        box.setChecked(checked)
+        box.setToolTip(tip)
+        box.setCursor(Qt.CursorShape.PointingHandCursor)
+        return box
+
     def _add_object_row(self, item: dict) -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
         name = QTableWidgetItem(item.get("object_name") or "")
         name.setData(Qt.ItemDataRole.UserRole, item.get("object_id"))
+        name.setToolTip(item.get("object_name") or "")
         self.table.setItem(row, 0, name)
-        enabled = QCheckBox()
-        enabled.setChecked(bool(item.get("enabled", True)))
-        mine = QCheckBox()
-        mine.setChecked(bool(item.get("watch_my_cells", True)))
-        all_cells = QCheckBox()
-        all_cells.setChecked(bool(item.get("watch_all_cells", False)))
+        enabled = self._mark_box("вкл.", bool(item.get("enabled", True)), self.COLUMN_TIPS[1])
+        mine = self._mark_box("мои", bool(item.get("watch_my_cells", True)), self.COLUMN_TIPS[2])
+        all_cells = self._mark_box("все", bool(item.get("watch_all_cells", False)), self.COLUMN_TIPS[3])
         self.table.setCellWidget(row, 1, enabled)
         self.table.setCellWidget(row, 2, mine)
         self.table.setCellWidget(row, 3, all_cells)

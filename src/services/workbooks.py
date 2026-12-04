@@ -188,6 +188,66 @@ def delete_report_note(session: Session, workbook: Workbook, note_id: str) -> li
     return report_notes(workbook)
 
 
+def replace_report_notes(session: Session, workbook: Workbook, notes: list[dict] | None) -> list[dict]:
+    cleaned = []
+    for item in notes or []:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        cleaned.append(
+            {
+                "id": str(item.get("id") or _new_id()),
+                "parameter_key": str(item.get("parameter_key") or ""),
+                "column_key": str(item.get("column_key") or ""),
+                "text": text,
+                "created_at": str(item.get("created_at") or datetime.now(timezone.utc).isoformat()),
+                "author": str(item.get("author") or ""),
+            }
+        )
+    _save_json(workbook, "report_notes_json", cleaned)
+    workbook.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return report_notes(workbook)
+
+
+def report_layout(workbook: Workbook) -> dict:
+    raw = getattr(workbook, "report_layout_json", None) or "{}"
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    by_type = data.get("by_type")
+    if not isinstance(by_type, dict):
+        by_type = {}
+    kind = str(data.get("report_type") or "custom").strip().casefold() or "custom"
+    return {"report_type": kind, "by_type": by_type}
+
+
+def save_report_layout(
+    session: Session,
+    workbook: Workbook,
+    report_type: str,
+    parameter_keys: list[str],
+    column_keys: list[str],
+) -> dict:
+    data = report_layout(workbook)
+    kind = str(report_type or "custom").strip().casefold() or "custom"
+    data["report_type"] = kind
+    data.setdefault("by_type", {})
+    data["by_type"][kind] = {
+        "parameter_keys": [str(item) for item in parameter_keys if item],
+        "column_keys": [str(item) for item in column_keys if item],
+    }
+    _save_json(workbook, "report_layout_json", data)
+    workbook.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return data
+
+
 def column_overrides(workbook: Workbook) -> dict:
     raw = getattr(workbook, "column_overrides_json", None) or "{}"
     try:
@@ -468,9 +528,20 @@ def ensure_workbook(session: Session, object_item: ObjectItem, username: str) ->
         parameter_overrides_json="{}",
         deleted_parameters_json="[]",
         report_notes_json="[]",
+        report_layout_json="{}",
     )
     session.add(workbook)
     session.flush()
+    add_audit(
+        session,
+        actor=username,
+        action="workbook_started",
+        workbook=workbook,
+        summary="Начата работа со сводкой",
+    )
+    from src.services.notification_settings import subscribe_object_author
+
+    subscribe_object_author(session, username, object_item.id)
     return workbook, True
 
 
@@ -603,6 +674,29 @@ def _issued_source_cells(workbook: Workbook) -> list[Cell]:
     return list(merged.values())
 
 
+def apply_issued_snapshot_to_cells(session: Session, workbook: Workbook) -> None:
+    snapshot = cells_from_issued_snapshot(workbook)
+    if not snapshot:
+        return
+    stored = {(cell.parameter_key, cell.column_key): cell for cell in list(workbook.cells)}
+    for snap in snapshot:
+        cell = stored.get((snap.parameter_key, snap.column_key))
+        if cell is None:
+            session.add(snap)
+            continue
+        cell.value = snap.value
+        cell.draft_value = None
+        cell.status = snap.status
+        cell.hyperlink = snap.hyperlink
+        cell.locked = bool(snap.locked)
+        cell.unified = bool(snap.unified)
+        cell.excel_highlight = bool(snap.excel_highlight)
+        cell.updated_at = snap.updated_at
+        cell.updated_by = snap.updated_by
+    session.flush()
+    session.expire(workbook, ["cells"])
+
+
 def freeze_as_issued(workbook: Workbook, issued_kind: str | None = None) -> None:
     session = object_session(workbook)
     if session is not None:
@@ -650,6 +744,7 @@ def set_sheet_issued(
             freeze_as_issued(workbook, kind)
             summary = f"Лист «{workbook.sheet_name}» отмечен как выданная версия ({issued_kind_label(kind)})"
     else:
+        apply_issued_snapshot_to_cells(session, workbook)
         workbook.is_issued = False
         workbook.issued_kind = ""
         workbook.issued_snapshot_json = "[]"
@@ -667,6 +762,7 @@ def set_sheet_issued(
         new_value="выдана" if issued else None,
         summary=summary,
     )
+    notify_object_watchers(session, root, username, f"{username}: {summary}")
     session.flush()
     return workbook
 
@@ -795,6 +891,12 @@ def issue_version(
         new_value=issued.sheet_name,
         summary=f"Выдана версия «{issued.sheet_name}» ({issued_kind_label(kind)})",
     )
+    notify_object_watchers(
+        session,
+        root,
+        username,
+        f"{username}: выдана версия «{issued.sheet_name}» ({issued_kind_label(kind)})",
+    )
     session.flush()
     ordered = order_project_sheets(list_sheet_workbooks(session, root))
     session.flush()
@@ -881,6 +983,12 @@ def set_base_sheet(session: Session, workbook: Workbook, username: str) -> list[
         new_value=previous.sheet_name,
         summary=f"Лист «{previous.sheet_name}» назначен базовым по срезу «{workbook.sheet_name}»",
     )
+    notify_object_watchers(
+        session,
+        root,
+        username,
+        f"{username}: лист «{previous.sheet_name}» назначен базовым",
+    )
     session.flush()
     return order_project_sheets(list_sheet_workbooks(session, root))
 
@@ -937,6 +1045,7 @@ def cell_matches_base(cell: Cell, base: Cell | None) -> bool:
         and _plain(cell.hyperlink) == _plain(base.hyperlink if base else None)
         and bool(cell.unified) == bool(base.unified if base else False)
         and bool(cell.locked) == bool(base.locked if base else False)
+        and bool(cell.excel_highlight) == bool(base.excel_highlight if base else False)
     )
 
 
@@ -1385,6 +1494,7 @@ def restore_session(
     remove_change_ids: list[str] | None = None,
     clear_keys: list[dict] | None = None,
     add_changes: list[dict] | None = None,
+    report_notes: list[dict] | None = None,
 ) -> Workbook:
     if extra_columns is not None:
         _save_json(workbook, "extra_columns_json", extra_columns)
@@ -1398,9 +1508,13 @@ def restore_session(
         _save_json(workbook, "parameter_overrides_json", parameter_overrides)
     if deleted_parameters is not None:
         _save_json(workbook, "deleted_parameters_json", deleted_parameters)
+    if report_notes is not None:
+        _save_json(workbook, "report_notes_json", report_notes)
     for item in cells:
         cell = get_or_create_cell(session, workbook, item["parameter_key"], item["column_key"])
-        if cell.unified:
+        if item.get("unified") is not None:
+            cell.unified = bool(item.get("unified"))
+        elif cell.unified:
             continue
         cell.value = item.get("value")
         cell.draft_value = item.get("draft_value")
@@ -2094,6 +2208,9 @@ def apply_imported_values(
         comment=source_name,
         summary=f"Импорт треугольников: {count} значений ({source_name})",
     )
+    notify_object_watchers(
+        session, workbook, username, f"{username}: импорт треугольников «{source_name}»"
+    )
     workbook.updated_at = _now()
     session.flush()
     return count
@@ -2140,6 +2257,21 @@ def apply_rules(
     compact_sheet(session, workbook)
 
 
+def notify_object_watchers(session: Session, workbook: Workbook, username: str, message: str) -> None:
+    from src.services.notification_settings import recipients_for_object_activity
+
+    for recipient in recipients_for_object_activity(session, workbook, username):
+        add_notification(
+            session,
+            recipient=recipient,
+            author=username,
+            workbook=workbook,
+            parameter_key="_event",
+            column_key="_object",
+            message=message,
+        )
+
+
 def add_notification(
     session: Session,
     *,
@@ -2148,6 +2280,7 @@ def add_notification(
     workbook: Workbook,
     parameter_key: str,
     column_key: str,
+    message: str | None = None,
 ) -> None:
     param = resolve_parameter(workbook, parameter_key)
     col = resolve_column(workbook, column_key)
@@ -2160,7 +2293,7 @@ def add_notification(
         workbook_id=workbook.id,
         parameter_key=parameter_key,
         column_key=column_key,
-        message=f"{author} изменил «{label}» / {col_label}",
+        message=message or f"{author} изменил «{label}» / {col_label}",
         read=False,
     )
     session.add(note)
@@ -2219,6 +2352,7 @@ def workbook_payload(
         ],
         "unsaved_count": len(unsaved),
         "report_notes": report_notes(workbook),
+        "report_layout": report_layout(workbook),
     }
 
 

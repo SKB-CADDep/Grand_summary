@@ -36,6 +36,7 @@ HIDDEN = [
     "pydantic",
     "openpyxl",
     "docx",
+    "reportlab",
     "multipart",
     "httpx",
     "httpx._transports.asgi",
@@ -115,6 +116,8 @@ def main() -> None:
         f"{PROJECT / 'data' / 'acl.json'}{SEP}data",
         "--collect-all",
         "docx",
+        "--collect-all",
+        "reportlab",
     ]
     # Весь PyQt6 — это Qt3D, QML, видео и дизайнер (~190 МБ). Окну нужны Core, Gui и Widgets;
     # их подтянет анализ импортов вместе с плагинами окна, стиля и PNG.

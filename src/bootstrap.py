@@ -15,6 +15,7 @@ CORE_MODULES = (
     "sqlalchemy",
     "openpyxl",
     "docx",
+    "reportlab",
     "pytest",
     "httpx",
     "PyQt6",

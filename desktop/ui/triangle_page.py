@@ -580,17 +580,24 @@ class ParameterTreeCombo(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumWidth(220)
         self.setMaximumWidth(320)
-        self.setMinimumHeight(36)
         self._key = ""
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self._label = QLabel("Не задан")
+        self._label.setObjectName("parameter-tree-combo-label")
         self._label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self._label, 1)
         chevron = QLabel()
+        chevron.setObjectName("parameter-tree-combo-arrow")
         chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        chevron.setPixmap(QPixmap(str(Path(__file__).resolve().parent / "chevron-down.png")))
+        chevron.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        chevron.setFixedWidth(22)
+        arrow = QPixmap(str(Path(__file__).resolve().parent / "chevron-down.png"))
+        chevron.setPixmap(
+            arrow.scaled(12, 8, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        )
+        self._arrow = chevron
         layout.addWidget(chevron)
 
         self._popup = QFrame(self, Qt.WindowType.Popup)
