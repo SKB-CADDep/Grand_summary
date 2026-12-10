@@ -13,8 +13,8 @@ def test_frozen_data_dir_uses_the_shared_release_folder(monkeypatch, tmp_path: P
 
     from src.paths import data_dir, default_working_data_dir
 
-    assert default_working_data_dir() == share / "data"
-    assert data_dir() == share / "data"
+    assert default_working_data_dir() == tmp_path / "data"
+    assert data_dir() == tmp_path / "data"
 
 
 def test_frozen_catalogs_live_in_the_work_folder(monkeypatch, tmp_path: Path):
@@ -32,7 +32,7 @@ def test_frozen_catalogs_live_in_the_work_folder(monkeypatch, tmp_path: Path):
 
     from src.paths import FILESERVER_MATERIALS_DIR, FILESERVER_OBJECTS_DIR, materials_database_dir, objects_database_path, work_root
 
-    assert work_root() == share
+    assert work_root() == tmp_path
     assert objects_database_path() == FILESERVER_OBJECTS_DIR / "projects.json"
     assert materials_database_dir() == FILESERVER_MATERIALS_DIR
 

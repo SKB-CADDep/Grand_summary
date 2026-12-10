@@ -47,28 +47,31 @@ def _seed_from_bundle(name: str, destination: Path) -> None:
         shutil.copy2(src, dest)
 
 
+def install_root() -> Path:
+    """Папка лаунчера: её можно переносить вместе с программой."""
+    if not getattr(sys, "frozen", False):
+        return project_root()
+    here = Path(sys.executable).resolve().parent
+    if here.parent.name.casefold() == "releases":
+        return here.parent.parent
+    if here.parent.parent.name.casefold() == "releases":
+        return here.parent.parent.parent
+    return here
+
+
 def default_working_data_dir() -> Path:
-    """Рабочая база: общая папка релизов, иначе каталог рядом с exe / проектом."""
+    """Рабочая база: папка data рядом с лаунчером."""
     return work_root() / "data"
 
 
 def work_root() -> Path:
-    """Папка текущей работы: шара релизов, каталог exe или корень проекта."""
+    """Папка программы: рядом с лаунчером или корень проекта."""
     from src.app_info import DATA_DIR_ENV
 
     configured = str(os.environ.get(DATA_DIR_ENV) or "").strip()
     if configured:
         return Path(configured).expanduser().parent
-    if getattr(sys, "frozen", False):
-        try:
-            from src.services.release_sync import dist_root
-
-            share = dist_root()
-        except Exception:
-            share = None
-        if share is not None and Path(share).is_dir():
-            return Path(share)
-    return project_root()
+    return install_root()
 
 
 def data_dir() -> Path:

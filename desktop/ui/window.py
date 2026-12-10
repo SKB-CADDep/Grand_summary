@@ -1781,8 +1781,8 @@ class MainWindow(QMainWindow):
                 from src.services.db_backup import rotate_tiered_backups
 
                 rotate_tiered_backups()
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[backup] {exc}", flush=True)
             finally:
                 self._backup_running = False
 

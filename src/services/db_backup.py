@@ -1,6 +1,6 @@
 """Снимки базы SQLite: текущие, дневные, недельные и месячные.
 
-Раскладка как в трекере задач: папка «бекап» рядом с файлом базы, контрольная
+Раскладка как в трекере задач: папка «бекап» рядом с лаунчером, контрольная
 сумма в manifest.json, запись через временный каталог.
 """
 
@@ -55,10 +55,17 @@ def sqlite_database_path() -> Path | None:
 
 
 def backup_dir(database: Path | None = None) -> Path:
-    source = database or sqlite_database_path()
-    if source is None:
-        raise BackupError("Рабочая база не SQLite, снимок не создаётся.")
-    return source.parent / BACKUP_DIR_NAME
+    configured = str(os.environ.get("GRAND_SUMMARY_BACKUP_DIR") or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    if str(os.environ.get("GRAND_SUMMARY_DB") or "").strip():
+        source = database or sqlite_database_path()
+        if source is None:
+            raise BackupError("Рабочая база не SQLite, снимок не создаётся.")
+        return source.parent / BACKUP_DIR_NAME
+    from src.paths import work_root
+
+    return work_root() / BACKUP_DIR_NAME
 
 
 def daily_backup_dir(database: Path | None = None) -> Path:
@@ -146,7 +153,7 @@ def _commit_snapshot_dir(tmp: Path, folder: Path) -> None:
         try:
             if folder.exists():
                 shutil.rmtree(folder)
-            os.rename(tmp, folder)
+            shutil.move(str(tmp), str(folder))
             return
         except OSError as exc:
             last = exc

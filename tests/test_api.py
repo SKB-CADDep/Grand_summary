@@ -1830,6 +1830,27 @@ def test_tiered_database_backups_match_task_tracker(tmp_path, monkeypatch):
     assert current[0].name.startswith("2026.09.10_12-00-")
 
 
+def test_frozen_backup_dir_is_next_to_local_launcher(tmp_path, monkeypatch):
+    from src.services import db_backup
+
+    root = tmp_path / "app"
+    exe = root / "releases" / "0.0.4" / "GrandSummary.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.executable", str(exe))
+    monkeypatch.delenv("GRAND_SUMMARY_BACKUP_DIR", raising=False)
+    monkeypatch.delenv("GRAND_SUMMARY_DB", raising=False)
+    monkeypatch.delenv("GRAND_SUMMARY_DATA_DIR", raising=False)
+
+    from src.paths import data_dir, install_root, work_root
+
+    assert install_root() == root
+    assert work_root() == root
+    assert data_dir() == root / "data"
+    assert db_backup.backup_dir() == root / "бекап"
+
+
 def test_database_backup_skips_postgres(monkeypatch):
     from src.services.db_backup import rotate_tiered_backups, write_current_snapshot
 
