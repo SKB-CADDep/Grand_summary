@@ -98,7 +98,7 @@ def triangle_mapping_path() -> Path:
 # False — каталоги из папки текущей работы. True — пути FILESERVER_* ниже.
 USE_FILESERVER_OBJECTS = True
 FILESERVER_OBJECTS_DIR = Path(
-    r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт\!Общая\objects"
+    r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт!Общая\objects"
 )
 OBJECTS_DIR_NAME = "objects"
 

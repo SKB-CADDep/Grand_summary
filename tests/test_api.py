@@ -220,6 +220,13 @@ def test_default_catalog_paths_use_the_fileserver(monkeypatch):
     assert objects_database_dir() == FILESERVER_OBJECTS_DIR
     assert objects_database_path() == FILESERVER_OBJECTS_DIR / "projects.json"
     assert materials_database_dir() == FILESERVER_MATERIALS_DIR
+    assert str(FILESERVER_OBJECTS_DIR) == (
+        r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт!Общая\objects"
+    )
+    assert str(FILESERVER_MATERIALS_DIR) == (
+        r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт"
+        r"\APP_Directory\Material_Lib\БД Материалов"
+    )
 
 
 def test_object_catalog_reads_json_files_from_folder(tmp_path, monkeypatch):
