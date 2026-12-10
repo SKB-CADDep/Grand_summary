@@ -80,9 +80,10 @@ _BUILD_IMPORTS: tuple[tuple[str, str], ...] = (
     ("multipart", "python-multipart>=0.0.9"),
     ("starlette", "fastapi>=0.110.0"),
     ("PyQt6", "PyQt6>=6.6"),
-    ("win32com", "pywin32>=306"),
     ("PyInstaller", "pyinstaller>=6.0"),
 )
+# Как при запуске: без pywin32 собираем exe, кнопка Outlook в нём не работает.
+_OPTIONAL_HIDDEN = ("win32com", "win32com.client", "pythoncom")
 
 
 def _project_venv_python() -> Path | None:
@@ -132,6 +133,19 @@ def run(cmd: list[str], cwd: Path | None = None) -> None:
     result = subprocess.run(cmd, cwd=str(cwd or PROJECT))
     if result.returncode != 0:
         sys.exit(result.returncode)
+
+
+def _hidden_imports() -> list[str]:
+    try:
+        __import__("win32com")
+        return list(HIDDEN)
+    except ImportError:
+        print(
+            "[compile] нет pywin32 — «Связаться с ОАП» в exe через PowerShell/COM",
+            flush=True,
+        )
+        skip = set(_OPTIONAL_HIDDEN)
+        return [name for name in HIDDEN if name not in skip]
 
 
 def _ensure_build_deps() -> bool:
@@ -263,7 +277,7 @@ def main() -> None:
         "pytest",
     ):
         cmd.extend(["--exclude-module", name])
-    for name in HIDDEN:
+    for name in _hidden_imports():
         cmd.extend(["--hidden-import", name])
     cmd.append(str(ENTRY))
     run(cmd)

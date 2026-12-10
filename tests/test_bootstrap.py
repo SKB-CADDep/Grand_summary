@@ -82,3 +82,22 @@ def test_compile_build_imports_cover_runtime_and_pyinstaller():
             continue
         assert name in names, name
     assert "PyInstaller" in names
+    assert "win32com" not in names
+
+
+def test_compile_hidden_imports_drop_win32com_when_missing(monkeypatch):
+    import compile as compile_mod
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "win32com" or name.startswith("win32com."):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    names = compile_mod._hidden_imports()
+    assert "win32com" not in names
+    assert "pythoncom" not in names
+    assert "fastapi" in names

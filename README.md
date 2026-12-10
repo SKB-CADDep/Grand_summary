@@ -4,35 +4,35 @@
 
 ## Окружение
 
-Windows x64, Python **3.12+** 64-bit. Виртуальное окружение — `.venv` в корне проекта.
+Windows x64, Python **3.12+** 64-bit. Виртуальное окружение в корне проекта: папка **`venv`** (как на рабочих ПК) или **`.venv`**.
 
-После `git clone` / `git pull` пакеты в текущий интерпретатор:
+Пакеты — `requirements.txt`. При запуске из исходников недостающие **основные** пакеты ставит `src/bootstrap.py`. **`pywin32` не обязателен**: без него программа и exe запускаются, «🛠 Связаться с ОАП» открывает черновик Outlook через PowerShell/COM.
 
-```powershell
-py -3 -m pip install -U pip
-py -3 -m pip install -r requirements.txt
-```
-
-Список пакетов — `requirements.txt` (FastAPI, Uvicorn, Pydantic, SQLAlchemy, python-docx, ReportLab, openpyxl, pytest, httpx, python-multipart, PyQt6, pywin32 на Windows). То же проверяет `CORE_MODULES` в `src/bootstrap.py`: при запуске из исходников недостающие пакеты ставятся сами.
-
-С `GRAND_SUMMARY_SKIP_BOOTSTRAP=1` автоустановка пропускается.
+На рабочем ПК pypi.org часто недоступен (SSL). Не вызывайте `py -3 -m pip install` и не обновляйте pip, если пакеты уже стоят в venv. Пропуск автоустановки: `GRAND_SUMMARY_SKIP_BOOTSTRAP=1`.
 
 ## Сборка exe
 
-Одна команда из **корня** проекта. Если есть `.venv` или `venv`, `compile.py` и `compile.bat` собирают **им**, а не системным `py -3` (иначе pip лезет на pypi.org и на рабочем ПК часто падает по SSL).
+Из **корня** проекта. Не `py -3 compile.py`: это системный Python, pip лезет на pypi и падает по SSL.
+
+Если приглашение `(venv)`:
 
 ```powershell
 python compile.py
 ```
 
-Или явно:
+Иначе (папка `venv`, типичный рабочий ПК):
 
 ```powershell
 .\venv\Scripts\python.exe compile.py
+```
+
+Если окружение в `.venv`:
+
+```powershell
 .\.venv\Scripts\python.exe compile.py
 ```
 
-Двойной щелчок в проводнике: `compile.bat` (в конце ждёт клавишу). На шару обновлений само не копирует.
+`compile.py` / `compile.bat` сами переключаются на `venv` или `.venv`, если они есть. Без pywin32 сборка не ставит его с pypi. Двойной щелчок: `compile.bat` (в конце ждёт клавишу). На шару обновлений само не копирует.
 
 Итог в `dist/`:
 
@@ -49,7 +49,7 @@ dist/
 ## PyCharm на новом компьютере
 
 1. Откройте папку проекта.
-2. Settings → Python Interpreter → Add Interpreter → Virtualenv: расположение `.venv` в корне проекта, базовый Python 3.12+.
+2. Settings → Python Interpreter → Add Interpreter → Virtualenv: папка `venv` или `.venv` в корне проекта, базовый Python 3.12+.
 3. Запустите конфигурацию **«Гранд сводка»** (зелёный треугольник).
 
 При первом запуске программа сама ставит пакеты из `requirements.txt` в выбранный интерпретатор. Повторные запуски это пропускают, пока список пакетов не изменится.
@@ -65,14 +65,10 @@ dist/
 ## Запуск как программа (окно Windows)
 
 ```powershell
-py -3 run_desktop.py
+python run_desktop.py
 ```
 
-Зависимости ставятся сами при запуске (`src/bootstrap.py`). Вручную:
-
-```powershell
-py -3 -m pip install -r requirements.txt
-```
+Или `.\venv\Scripts\python.exe run_desktop.py`. Не `py -3`, если собираете/запускаете из venv.
 
 Откроется окно «Гранд сводка ИД». Браузер и второй терминал не нужны. Закрытие окна завершает программу.
 
@@ -81,13 +77,13 @@ py -3 -m pip install -r requirements.txt
 Конфигурация PyCharm **«Гранд сводка API»** или:
 
 ```powershell
-py -3 run_web.py
+python run_web.py
 ```
 
 Либо вручную:
 
 ```powershell
-py -3 -m uvicorn backend.main:app --reload --port 8000
+python -m uvicorn backend.main:app --reload --port 8000
 ```
 
 В другом терминале:
@@ -121,5 +117,5 @@ npm run dev
 ## Тесты
 
 ```powershell
-py -3 -m pytest tests -q
+python -m pytest tests -q
 ```
