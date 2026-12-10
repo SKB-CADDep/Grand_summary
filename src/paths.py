@@ -124,7 +124,7 @@ def objects_database_path() -> Path:
 # False — каталог из папки текущей работы. True — путь FILESERVER_MATERIALS_DIR.
 USE_FILESERVER_MATERIALS = True
 FILESERVER_MATERIALS_DIR = Path(
-    r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт\ОАП\1. Проекты\Библиотека материалов\БД Материалов"
+    r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт\APP_Directory\Material_Lib\БД Материалов"
 )
 MATERIALS_DIR_NAME = "БД Материалов"
 
