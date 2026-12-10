@@ -1,0 +1,14 @@
+{
+  "kind": "weekly",
+  "created_at": "2026-12-10T16:15:15",
+  "files": {
+    "grand_summary.db": {
+      "sha256": "441522a020ef8b9a0119091d6abbfba9ef7d4c7551c784ff8141576f215ee1d9",
+      "size": 35016704
+    },
+    "grand_summary.json": {
+      "sha256": "7f43799b48d2efcca4252dd01edeb95c3854ce140e32a026925e58337af3d4dc",
+      "size": 48018846
+    }
+  }
+}

@@ -8,31 +8,17 @@ Windows x64, Python **3.12+** 64-bit. Виртуальное окружение 
 
 Пакеты — `requirements.txt`. При запуске из исходников недостающие **основные** пакеты ставит `src/bootstrap.py`. **`pywin32` не обязателен**: без него программа и exe запускаются, «🛠 Связаться с ОАП» открывает черновик Outlook через PowerShell/COM.
 
-На рабочем ПК pypi.org часто недоступен (SSL). Не вызывайте `py -3 -m pip install` и не обновляйте pip, если пакеты уже стоят в venv. Пропуск автоустановки: `GRAND_SUMMARY_SKIP_BOOTSTRAP=1`.
+На рабочем ПК pypi.org часто недоступен (SSL). Недостающие пакеты ставятся из `vendor/wheels` **без сети**. Не вызывайте `py -3 -m pip install`. Пропуск автоустановки: `GRAND_SUMMARY_SKIP_BOOTSTRAP=1`. С рабочей сетью: `GRAND_SUMMARY_ALLOW_PYPI=1`.
 
 ## Сборка exe
 
-Из **корня** проекта. Не `py -3 compile.py`: это системный Python, pip лезет на pypi и падает по SSL.
-
-Если приглашение `(venv)`:
+Из **корня** проекта (папка `venv` не нужна):
 
 ```powershell
 python compile.py
 ```
 
-Иначе (папка `venv`, типичный рабочий ПК):
-
-```powershell
-.\venv\Scripts\python.exe compile.py
-```
-
-Если окружение в `.venv`:
-
-```powershell
-.\.venv\Scripts\python.exe compile.py
-```
-
-`compile.py` / `compile.bat` сами переключаются на `venv` или `.venv`, если они есть. Без pywin32 сборка не ставит его с pypi. Двойной щелчок: `compile.bat` (в конце ждёт клавишу). На шару обновлений само не копирует.
+Пакетов вроде reportlab и PyInstaller в системном Python может не быть — скрипт ставит их из `vendor/wheels`, на pypi.org не ходит. Двойной щелчок: `compile.bat`. На шару обновлений само не копирует.
 
 Итог в `dist/`:
 

@@ -9,8 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Имена модулей для import. Должны покрывать все пакеты из requirements.txt
-# и прямые импорты программы (имя модуля ≠ имя pip: docx, multipart).
+# Имена модулей для import программы (не pytest). Имя модуля ≠ pip: docx, multipart.
 CORE_MODULES = (
     "fastapi",
     "uvicorn",
@@ -19,7 +18,6 @@ CORE_MODULES = (
     "openpyxl",
     "docx",
     "reportlab",
-    "pytest",
     "httpx",
     "multipart",
     "starlette",
@@ -37,6 +35,33 @@ def _project_root() -> Path:
 
 def requirements_path() -> Path:
     return _project_root() / "requirements.txt"
+
+
+def vendor_wheels_dir() -> Path:
+    return _project_root() / "vendor" / "wheels"
+
+
+def _has_vendor_wheels() -> bool:
+    folder = vendor_wheels_dir()
+    if not folder.is_dir():
+        return False
+    return any(path.suffix.lower() == ".whl" for path in folder.iterdir())
+
+
+_PIP_SPEC = {
+    "fastapi": "fastapi>=0.110.0",
+    "uvicorn": "uvicorn[standard]>=0.27.0",
+    "pydantic": "pydantic>=2.0.0",
+    "sqlalchemy": "sqlalchemy>=2.0.0",
+    "openpyxl": "openpyxl>=3.1.0",
+    "docx": "python-docx>=1.1.0",
+    "reportlab": "reportlab>=4.0.0",
+    "httpx": "httpx>=0.27.0",
+    "multipart": "python-multipart>=0.0.9",
+    "starlette": "fastapi>=0.110.0",
+    "PyQt6": "PyQt6>=6.6",
+    "PyInstaller": "pyinstaller>=6.0",
+}
 
 
 def _marker_path() -> Path:
@@ -93,16 +118,28 @@ def _run(cmd: list[str], cwd: Path | None = None) -> None:
 
 
 def _pip_install(args: list[str]) -> int:
+    allow_pypi = os.environ.get("GRAND_SUMMARY_ALLOW_PYPI") == "1"
     cmd = [
         sys.executable,
         "-m",
         "pip",
         "install",
         "--disable-pip-version-check",
+        "--retries",
+        "0",
         "--default-timeout",
-        "60",
-        *args,
+        "30",
     ]
+    if _has_vendor_wheels():
+        cmd.extend(["--no-index", "--find-links", str(vendor_wheels_dir())])
+    elif not allow_pypi:
+        print(
+            "[env] pip на pypi.org не вызываю (на рабочем ПК падает SSL). "
+            "Нужны колёса в vendor/wheels или GRAND_SUMMARY_ALLOW_PYPI=1.",
+            flush=True,
+        )
+        return 1
+    cmd.extend(args)
     print("[env]", " ".join(cmd), flush=True)
     return subprocess.run(cmd).returncode
 
@@ -134,18 +171,21 @@ def ensure_python_packages(*, force: bool = False) -> None:
         return
     print(f"[env] интерпретатор: {sys.executable}", flush=True)
     print("[env] нет пакетов: " + ", ".join(missing + optional), flush=True)
-    print("[env] устанавливаю зависимости из requirements.txt…", flush=True)
-    code = _pip_install(["-r", str(req)])
+    specs = [_PIP_SPEC.get(name, name) for name in missing]
+    if _has_vendor_wheels():
+        print(f"[env] ставлю из {vendor_wheels_dir()} (без pypi.org)…", flush=True)
+    else:
+        print("[env] устанавливаю зависимости…", flush=True)
+    code = _pip_install(specs) if specs else 0
     still = _core_missing()
     if still:
         print("[env] не установились: " + ", ".join(still), file=sys.stderr, flush=True)
         if code != 0:
             print(
-                "[env] pip не скачал пакеты (часто нет доступа к pypi.org с рабочего ПК).\n"
-                "Поставьте зависимости вручную или через внутренний индекс:\n"
-                f"  \"{sys.executable}\" -m pip install -r \"{req}\"\n"
-                "Либо в конфигурации запуска PyCharm задайте GRAND_SUMMARY_SKIP_BOOTSTRAP=1, "
-                "если пакеты уже стоят.",
+                "[env] пакеты не встали из vendor/wheels (pypi.org не используется).\n"
+                f"Проверьте, что в репозитории есть {vendor_wheels_dir()} "
+                "и после git pull снова python compile.py / python run_desktop.py.\n"
+                "С сетью: GRAND_SUMMARY_ALLOW_PYPI=1",
                 file=sys.stderr,
                 flush=True,
             )

@@ -17,7 +17,6 @@ def test_core_modules_cover_direct_imports():
         "openpyxl",
         "docx",
         "reportlab",
-        "pytest",
         "httpx",
         "multipart",
         "starlette",
@@ -46,6 +45,47 @@ def test_skip_bootstrap_env(monkeypatch):
     monkeypatch.setenv("GRAND_SUMMARY_SKIP_BOOTSTRAP", "1")
     monkeypatch.setattr(bootstrap, "_run", lambda *args, **kwargs: called.append(args))
     bootstrap.ensure_python_packages()
+    assert called == []
+
+
+def test_pip_install_uses_vendor_wheels_not_pypi(tmp_path, monkeypatch):
+    wheels = tmp_path / "vendor" / "wheels"
+    wheels.mkdir(parents=True)
+    (wheels / "reportlab-1.whl").write_bytes(b"0")
+    monkeypatch.setattr(bootstrap, "_project_root", lambda: tmp_path)
+    captured: list[list[str]] = []
+    monkeypatch.setattr(
+        bootstrap.subprocess,
+        "run",
+        lambda cmd, **_k: captured.append(list(cmd)) or type("R", (), {"returncode": 0})(),
+    )
+    assert bootstrap._pip_install(["reportlab>=4.0.0"]) == 0
+    assert captured
+    assert "--no-index" in captured[0]
+    assert str(wheels) in captured[0]
+    assert "pypi.org" not in " ".join(captured[0])
+
+
+def test_bootstrap_does_not_call_pypi_without_vendor(tmp_path, monkeypatch):
+    req = tmp_path / "requirements.txt"
+    req.write_text("reportlab>=4.0.0\n", encoding="utf-8")
+    monkeypatch.setattr(bootstrap, "requirements_path", lambda: req)
+    monkeypatch.setattr(bootstrap, "_project_root", lambda: tmp_path)
+    monkeypatch.setattr(bootstrap, "_core_missing", lambda: ["reportlab"])
+    monkeypatch.setattr(bootstrap, "_optional_missing", lambda: [])
+    monkeypatch.delenv("GRAND_SUMMARY_ALLOW_PYPI", raising=False)
+    called: list = []
+    monkeypatch.setattr(
+        bootstrap.subprocess,
+        "run",
+        lambda *args, **kwargs: called.append(args) or type("R", (), {"returncode": 0})(),
+    )
+    try:
+        bootstrap.ensure_python_packages()
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("ожидали SystemExit")
     assert called == []
 
 

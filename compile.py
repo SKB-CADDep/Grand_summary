@@ -157,29 +157,26 @@ def _ensure_build_deps() -> bool:
             missing.append(spec)
     if not missing:
         return True
-    print("[compile] не хватает пакетов для сборки, устанавливаю:")
+    print("[compile] не хватает пакетов для сборки, ставлю из vendor/wheels:")
     print("[compile]   " + " ".join(missing))
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--disable-pip-version-check",
-            "--default-timeout",
-            "60",
-            *missing,
-        ],
-        cwd=str(PROJECT),
-    )
-    if result.returncode != 0:
+    from src.bootstrap import _pip_install
+
+    if _pip_install(missing) != 0:
         print(
-            "[compile] не удалось установить пакеты (часто SSL/pypi закрыт).\n"
-            "  Соберите через python из venv проекта, где пакеты уже стоят:\n"
-            f'  "{PROJECT / "venv" / "Scripts" / "python.exe"}" compile.py\n'
-            f'  или "{PROJECT / ".venv" / "Scripts" / "python.exe"}" compile.py',
+            "[compile] не удалось поставить пакеты из vendor/wheels (без pypi.org).\n"
+            "  После git pull в корне проекта:\n"
+            "  python compile.py",
             flush=True,
         )
+        return False
+    still = []
+    for module_name, spec in _BUILD_IMPORTS:
+        try:
+            __import__(module_name)
+        except ImportError:
+            still.append(spec)
+    if still:
+        print("[compile] после установки всё ещё нет: " + " ".join(still), flush=True)
         return False
     return True
 
