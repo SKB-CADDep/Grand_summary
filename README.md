@@ -19,7 +19,7 @@ py -3 -m pip install -r requirements.txt
 
 ## Сборка exe
 
-Как в Balance+: одна команда из **корня** проекта (venv активировать не обязательно). Скрипт сам поставит пакеты из `requirements.txt` и **PyInstaller**, если их нет.
+Одна команда из **корня** проекта (venv активировать не обязательно). Скрипт сам поставит пакеты из `requirements.txt` и **PyInstaller**, если их нет.
 
 ```powershell
 py -3 compile.py
