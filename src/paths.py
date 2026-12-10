@@ -42,9 +42,12 @@ def docs_dir() -> Path:
 
 def _seed_from_bundle(name: str, destination: Path) -> None:
     dest = destination / name
-    src = bundle_root() / "data" / name
-    if not dest.is_file() and src.is_file():
-        shutil.copy2(src, dest)
+    if dest.is_file():
+        return
+    for src in (bundle_root() / "data" / name, templates_dir() / name):
+        if src.is_file():
+            shutil.copy2(src, dest)
+            return
 
 
 def install_root() -> Path:

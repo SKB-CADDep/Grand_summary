@@ -125,6 +125,23 @@ def test_compile_build_imports_cover_runtime_and_pyinstaller():
     assert "win32com" not in names
 
 
+def test_compile_publish_dist_puts_launcher_and_version(tmp_path, monkeypatch):
+    import compile as compile_mod
+    from src.app_info import APP_EXE_NAME, APP_VERSION, LAUNCHER_EXE_NAME
+
+    monkeypatch.setattr(compile_mod, "DIST", tmp_path / "dist")
+    app = tmp_path / "app.exe"
+    launcher = tmp_path / "launcher.exe"
+    app.write_bytes(b"MZAPP")
+    launcher.write_bytes(b"MZLAUNCH")
+    bundle = compile_mod._publish_dist(app, launcher)
+    dist = tmp_path / "dist"
+    assert (dist / LAUNCHER_EXE_NAME).read_bytes() == b"MZLAUNCH"
+    assert (bundle / APP_EXE_NAME).read_bytes() == b"MZAPP"
+    assert bundle == dist / "releases" / APP_VERSION
+    assert (dist / "manifest.json").is_file()
+
+
 def test_compile_hidden_imports_drop_win32com_when_missing(monkeypatch):
     import compile as compile_mod
     import builtins

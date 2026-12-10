@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from src.app_info import APP_VERSION, LAUNCHER_EXE_NAME
+from src.app_info import APP_EXE_NAME, APP_VERSION, LAUNCHER_EXE_NAME
 from src.services.updates import write_manifest
 
 PROJECT = Path(__file__).resolve().parent
@@ -188,6 +188,22 @@ def _verify_exe(path: Path) -> None:
         raise SystemExit(f"Файл не похож на Windows exe: {path}")
 
 
+def _publish_dist(app_exe: Path, launcher_exe: Path) -> Path:
+    """dist/GrandSummary.exe — лаунчер, dist/releases/<версия>/ — приложение."""
+    _verify_exe(app_exe)
+    _verify_exe(launcher_exe)
+    if DIST.exists():
+        shutil.rmtree(DIST, ignore_errors=True)
+    release_bundle = DIST / "releases" / APP_VERSION
+    release_bundle.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(app_exe, release_bundle / APP_EXE_NAME)
+    shutil.copy2(launcher_exe, DIST / LAUNCHER_EXE_NAME)
+    write_manifest(DIST, APP_VERSION)
+    _verify_exe(DIST / LAUNCHER_EXE_NAME)
+    _verify_exe(release_bundle / APP_EXE_NAME)
+    return release_bundle
+
+
 def main() -> None:
     if not ENTRY.is_file():
         print("Нет run_desktop.py")
@@ -203,9 +219,9 @@ def main() -> None:
             shutil.rmtree(folder, ignore_errors=True)
     app_output = BUILD / "app-output"
     app_work = BUILD / "app-work"
+    launcher_output = BUILD / "launcher-output"
     launcher_work = BUILD / "launcher-work"
     app_output.mkdir(parents=True)
-    DIST.mkdir(parents=True)
 
     cmd = [
         sys.executable,
@@ -223,17 +239,24 @@ def main() -> None:
         str(app_output),
         "--workpath",
         str(app_work),
-        "--add-data",
-        f"{PROJECT / 'templates'}{SEP}templates",
-        "--add-data",
-        f"{PROJECT / 'docs'}{SEP}docs",
-        "--add-data",
-        f"{PROJECT / 'data' / 'acl.json'}{SEP}data",
-        "--collect-all",
-        "docx",
-        "--collect-all",
-        "reportlab",
     ]
+    for src, dest in (
+        (PROJECT / "templates", "templates"),
+        (PROJECT / "docs", "docs"),
+        (PROJECT / "data" / "acl.json", "data"),
+    ):
+        if src.exists():
+            cmd.extend(["--add-data", f"{src}{SEP}{dest}"])
+        else:
+            print(f"[compile] нет {src} — не включаю в exe", flush=True)
+    cmd.extend(
+        [
+            "--collect-all",
+            "docx",
+            "--collect-all",
+            "reportlab",
+        ]
+    )
     # Весь PyQt6 — это Qt3D, QML, видео и дизайнер (~190 МБ). Окну нужны Core, Gui и Widgets;
     # их подтянет анализ импортов вместе с плагинами окна, стиля и PNG.
     for name in (
@@ -279,11 +302,8 @@ def main() -> None:
     cmd.append(str(ENTRY))
     run(cmd)
 
-    exe = app_output / f"{NAME}.exe"
+    exe = app_output / APP_EXE_NAME
     _verify_exe(exe)
-    release_bundle = DIST / "releases" / APP_VERSION
-    release_bundle.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(exe, release_bundle / exe.name)
 
     launcher_cmd = [
         sys.executable,
@@ -298,17 +318,16 @@ def main() -> None:
         "--paths",
         str(PROJECT),
         "--distpath",
-        str(DIST),
+        str(launcher_output),
         "--workpath",
         str(launcher_work),
         str(PROJECT / "desktop" / "launcher.py"),
     ]
     run(launcher_cmd)
-    launcher = DIST / LAUNCHER_EXE_NAME
-    _verify_exe(launcher)
-    write_manifest(DIST, APP_VERSION)
-    print(f"[compile] лаунчер: {launcher}")
-    print(f"[compile] релиз {APP_VERSION}: {release_bundle / exe.name}")
+    built_launcher = launcher_output / LAUNCHER_EXE_NAME
+    release_bundle = _publish_dist(exe, built_launcher)
+    print(f"[compile] лаунчер: {DIST / LAUNCHER_EXE_NAME}")
+    print(f"[compile] релиз {APP_VERSION}: {release_bundle / APP_EXE_NAME}")
     print("[compile] dist готов; на шару обновлений автоматически не копировалось.")
 
 
