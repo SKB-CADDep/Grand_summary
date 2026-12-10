@@ -19,15 +19,16 @@ py -3 -m pip install -r requirements.txt
 
 ## Сборка exe
 
-Одна команда из **корня** проекта (venv активировать не обязательно). Скрипт сам поставит пакеты из `requirements.txt` и **PyInstaller**, если их нет.
+Одна команда из **корня** проекта. Если есть `.venv` или `venv`, `compile.py` и `compile.bat` собирают **им**, а не системным `py -3` (иначе pip лезет на pypi.org и на рабочем ПК часто падает по SSL).
 
 ```powershell
-py -3 compile.py
+python compile.py
 ```
 
-Если venv уже есть:
+Или явно:
 
 ```powershell
+.\venv\Scripts\python.exe compile.py
 .\.venv\Scripts\python.exe compile.py
 ```
 

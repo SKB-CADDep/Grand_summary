@@ -49,6 +49,30 @@ def test_skip_bootstrap_env(monkeypatch):
     assert called == []
 
 
+def test_compile_reexec_when_not_in_project_venv(tmp_path, monkeypatch):
+    import compile as compile_mod
+
+    venv_py = tmp_path / "venv" / "Scripts" / "python.exe"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.write_bytes(b"")
+    monkeypatch.setattr(compile_mod, "PROJECT", tmp_path)
+    monkeypatch.setattr(compile_mod.sys, "executable", str(tmp_path / "Python312" / "python.exe"))
+    monkeypatch.delenv("GRAND_SUMMARY_NO_VENV_REEXEC", raising=False)
+    assert compile_mod._project_venv_python() == venv_py
+    assert compile_mod._should_reexec_with_venv()
+
+
+def test_compile_no_reexec_inside_venv(tmp_path, monkeypatch):
+    import compile as compile_mod
+
+    venv_py = tmp_path / ".venv" / "Scripts" / "python.exe"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.write_bytes(b"")
+    monkeypatch.setattr(compile_mod, "PROJECT", tmp_path)
+    monkeypatch.setattr(compile_mod.sys, "executable", str(venv_py))
+    assert not compile_mod._should_reexec_with_venv()
+
+
 def test_compile_build_imports_cover_runtime_and_pyinstaller():
     import compile as compile_mod
 

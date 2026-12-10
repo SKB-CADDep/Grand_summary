@@ -2,6 +2,7 @@
 """Сборка лаунчера dist/GrandSummary.exe и одного exe релиза в dist/releases/."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -84,6 +85,48 @@ _BUILD_IMPORTS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _project_venv_python() -> Path | None:
+    """python.exe из venv или .venv в корне проекта (оба имени встречаются на машинах)."""
+    for name in (".venv", "venv"):
+        win = PROJECT / name / "Scripts" / "python.exe"
+        unix = PROJECT / name / "bin" / "python"
+        if win.is_file():
+            return win
+        if unix.is_file():
+            return unix
+    return None
+
+
+def _running_in_dir(exe: Path, root: Path) -> bool:
+    try:
+        exe.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _should_reexec_with_venv() -> bool:
+    if os.environ.get("GRAND_SUMMARY_NO_VENV_REEXEC") == "1":
+        return False
+    venv_py = _project_venv_python()
+    if venv_py is None:
+        return False
+    return not _running_in_dir(Path(sys.executable), venv_py.parent.parent)
+
+
+def _reexec_with_project_venv() -> None:
+    """py -3 / системный Python обходят активированный venv и лезут на pypi."""
+    if not _should_reexec_with_venv():
+        return
+    venv_py = _project_venv_python()
+    assert venv_py is not None
+    print(f"[compile] системный интерпретатор: {sys.executable}", flush=True)
+    print(f"[compile] переключаюсь на venv проекта: {venv_py}", flush=True)
+    raise SystemExit(
+        subprocess.call([str(venv_py), str(PROJECT / "compile.py"), *sys.argv[1:]])
+    )
+
+
 def run(cmd: list[str], cwd: Path | None = None) -> None:
     print("[compile]", " ".join(cmd))
     result = subprocess.run(cmd, cwd=str(cwd or PROJECT))
@@ -102,9 +145,27 @@ def _ensure_build_deps() -> bool:
         return True
     print("[compile] не хватает пакетов для сборки, устанавливаю:")
     print("[compile]   " + " ".join(missing))
-    result = subprocess.run([sys.executable, "-m", "pip", "install", *missing], cwd=str(PROJECT))
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--default-timeout",
+            "60",
+            *missing,
+        ],
+        cwd=str(PROJECT),
+    )
     if result.returncode != 0:
-        print("[compile] не удалось установить пакеты для сборки")
+        print(
+            "[compile] не удалось установить пакеты (часто SSL/pypi закрыт).\n"
+            "  Соберите через python из venv проекта, где пакеты уже стоят:\n"
+            f'  "{PROJECT / "venv" / "Scripts" / "python.exe"}" compile.py\n'
+            f'  или "{PROJECT / ".venv" / "Scripts" / "python.exe"}" compile.py',
+            flush=True,
+        )
         return False
     return True
 
@@ -120,6 +181,7 @@ def main() -> None:
     if not ENTRY.is_file():
         print("Нет run_desktop.py")
         sys.exit(1)
+    _reexec_with_project_venv()
     from src.bootstrap import ensure_python_packages
 
     ensure_python_packages()
