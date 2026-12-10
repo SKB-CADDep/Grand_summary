@@ -27,7 +27,18 @@ def test_core_modules_cover_direct_imports():
     import sys
 
     if sys.platform == "win32":
-        assert "win32com" in names
+        assert "win32com" in bootstrap.OPTIONAL_MODULES
+        assert "win32com" not in names
+
+
+def test_optional_win32com_does_not_block_bootstrap(monkeypatch):
+    called = []
+    monkeypatch.setattr(bootstrap, "_core_missing", lambda: [])
+    monkeypatch.setattr(bootstrap, "_optional_missing", lambda: ["win32com"])
+    monkeypatch.setattr(bootstrap, "_marker_matches", lambda: True)
+    monkeypatch.setattr(bootstrap, "_pip_install", lambda args: called.append(args) or 0)
+    bootstrap.ensure_python_packages()
+    assert called == []
 
 
 def test_skip_bootstrap_env(monkeypatch):

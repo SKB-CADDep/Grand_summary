@@ -8,7 +8,7 @@ from pathlib import Path
 
 APP_NAME = "GrandSummary"
 # Номер меняется только по явной просьбе.
-APP_VERSION = "0.0.3"
+APP_VERSION = "0.0.4"
 LAUNCHER_EXE_NAME = "GrandSummary.exe"
 APP_EXE_NAME = "GrandSummary.exe"
 DATA_DIR_ENV = "GRAND_SUMMARY_DATA_DIR"

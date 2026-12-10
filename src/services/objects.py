@@ -3,12 +3,13 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from backend.models import Cell, ObjectItem, Workbook
-from src.paths import objects_database_path
+from src.paths import objects_database_dir, objects_database_path
 
 
 class ObjectCatalogError(ValueError):
@@ -26,20 +27,43 @@ def _record_name(record: dict[str, Any]) -> str:
     )
 
 
-def read_object_catalog() -> list[dict[str, Any]]:
+def _catalog_files() -> list[Path]:
     path = objects_database_path()
-    if not path.is_file():
-        raise ObjectCatalogError(f"Файл общего каталога объектов не найден: {path}")
+    if path.is_file():
+        return [path]
+    folder = objects_database_dir()
+    if folder.is_dir():
+        return sorted(item for item in folder.glob("*.json") if item.is_file())
+    return []
+
+
+def _records_from_file(path: Path) -> list[dict[str, Any]]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ObjectCatalogError(f"Не удалось прочитать общий каталог объектов: {exc}") from exc
-    if not isinstance(payload, list):
-        raise ObjectCatalogError("Файл каталога объектов должен содержать JSON-массив.")
-    for record in payload:
+        raise ObjectCatalogError(f"Не удалось прочитать каталог объектов {path}: {exc}") from exc
+    if isinstance(payload, list):
+        records = payload
+    elif isinstance(payload, dict):
+        records = [payload]
+    else:
+        raise ObjectCatalogError(f"Файл каталога объектов должен содержать JSON-массив или объект: {path}")
+    for record in records:
         if not isinstance(record, dict) or record.get("ID_projects") is None:
-            raise ObjectCatalogError("В каталоге найдена запись без ID_projects.")
-    return payload
+            raise ObjectCatalogError(f"В каталоге найдена запись без ID_projects: {path}")
+    return records
+
+
+def read_object_catalog() -> list[dict[str, Any]]:
+    files = _catalog_files()
+    if not files:
+        path = objects_database_path()
+        folder = objects_database_dir()
+        raise ObjectCatalogError(f"Каталог объектов не найден: {path} (папка {folder})")
+    records: list[dict[str, Any]] = []
+    for path in files:
+        records.extend(_records_from_file(path))
+    return records
 
 
 def _local_object(session: Session, record: dict[str, Any]) -> ObjectItem:

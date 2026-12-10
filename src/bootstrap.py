@@ -24,8 +24,9 @@ CORE_MODULES = (
     "multipart",
     "starlette",
     "PyQt6",
-    *(("win32com",) if sys.platform == "win32" else ()),
 )
+# Нужен только для «Связаться с ОАП». Без него программа запускается.
+OPTIONAL_MODULES = ("win32com",) if sys.platform == "win32" else ()
 
 
 def _project_root() -> Path:
@@ -50,11 +51,11 @@ def _requirements_hash() -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _core_missing() -> list[str]:
+def _missing(names: tuple[str, ...]) -> list[str]:
     import importlib.util
 
     missing: list[str] = []
-    for name in CORE_MODULES:
+    for name in names:
         try:
             module_spec = importlib.util.find_spec(name)
         except ModuleNotFoundError:
@@ -62,6 +63,14 @@ def _core_missing() -> list[str]:
         if module_spec is None:
             missing.append(name)
     return missing
+
+
+def _core_missing() -> list[str]:
+    return _missing(CORE_MODULES)
+
+
+def _optional_missing() -> list[str]:
+    return _missing(OPTIONAL_MODULES)
 
 
 def _write_marker() -> None:
@@ -83,6 +92,21 @@ def _run(cmd: list[str], cwd: Path | None = None) -> None:
         raise SystemExit(result.returncode)
 
 
+def _pip_install(args: list[str]) -> int:
+    cmd = [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--default-timeout",
+        "60",
+        *args,
+    ]
+    print("[env]", " ".join(cmd), flush=True)
+    return subprocess.run(cmd).returncode
+
+
 def ensure_python_packages(*, force: bool = False) -> None:
     if getattr(sys, "frozen", False):
         return
@@ -93,21 +117,42 @@ def ensure_python_packages(*, force: bool = False) -> None:
         print("[env] нет requirements.txt — пропускаю установку пакетов", flush=True)
         return
     missing = _core_missing()
+    optional = _optional_missing()
     if not force and not missing and _marker_matches():
+        if optional:
+            print("[env] нет пакетов: " + ", ".join(optional) + " — пропускаю, программа запустится", flush=True)
         return
-    if not force and not missing and not _marker_path().is_file():
+    if not force and not missing:
+        if optional:
+            print(
+                "[env] нет пакетов: "
+                + ", ".join(optional)
+                + " (кнопка «Связаться с ОАП»). Запуск без установки с pypi.org.",
+                flush=True,
+            )
         _write_marker()
         return
     print(f"[env] интерпретатор: {sys.executable}", flush=True)
-    if missing:
-        print("[env] нет пакетов: " + ", ".join(missing), flush=True)
+    print("[env] нет пакетов: " + ", ".join(missing + optional), flush=True)
     print("[env] устанавливаю зависимости из requirements.txt…", flush=True)
-    _run([sys.executable, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
-    _run([sys.executable, "-m", "pip", "install", "-r", str(req)])
+    code = _pip_install(["-r", str(req)])
     still = _core_missing()
     if still:
         print("[env] не установились: " + ", ".join(still), file=sys.stderr, flush=True)
+        if code != 0:
+            print(
+                "[env] pip не скачал пакеты (часто нет доступа к pypi.org с рабочего ПК).\n"
+                "Поставьте зависимости вручную или через внутренний индекс:\n"
+                f"  \"{sys.executable}\" -m pip install -r \"{req}\"\n"
+                "Либо в конфигурации запуска PyCharm задайте GRAND_SUMMARY_SKIP_BOOTSTRAP=1, "
+                "если пакеты уже стоят.",
+                file=sys.stderr,
+                flush=True,
+            )
         raise SystemExit(1)
+    leftover = _optional_missing()
+    if leftover:
+        print("[env] без пакетов: " + ", ".join(leftover) + " — запуск продолжается", flush=True)
     _write_marker()
     print("[env] пакеты готовы", flush=True)
 

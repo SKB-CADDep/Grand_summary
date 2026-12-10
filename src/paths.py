@@ -93,11 +93,11 @@ def triangle_mapping_path() -> Path:
 
 
 # False — каталоги из папки текущей работы. True — пути FILESERVER_* ниже.
-USE_FILESERVER_OBJECTS = False
-FILESERVER_OBJECTS_DATABASE = Path(
-    r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт\ОАП\1. Проекты\Grand summary\Временное бд\временно бд объектов для тестов\projects.json"
+USE_FILESERVER_OBJECTS = True
+FILESERVER_OBJECTS_DIR = Path(
+    r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт\!Общая\objects"
 )
-OBJECTS_DIR_NAME = "временно бд объектов для тестов"
+OBJECTS_DIR_NAME = "objects"
 
 
 def objects_database_dir() -> Path:
@@ -105,7 +105,7 @@ def objects_database_dir() -> Path:
     if configured:
         return _configured_project_path(configured)
     if USE_FILESERVER_OBJECTS:
-        return FILESERVER_OBJECTS_DATABASE.parent
+        return FILESERVER_OBJECTS_DIR
     return work_root() / OBJECTS_DIR_NAME
 
 
@@ -114,16 +114,16 @@ def objects_database_path() -> Path:
     if configured:
         return _configured_project_path(configured)
     if USE_FILESERVER_OBJECTS:
-        return FILESERVER_OBJECTS_DATABASE
+        return FILESERVER_OBJECTS_DIR / "projects.json"
     return objects_database_dir() / "projects.json"
 
 
 # False — каталог из папки текущей работы. True — путь FILESERVER_MATERIALS_DIR.
-USE_FILESERVER_MATERIALS = False
+USE_FILESERVER_MATERIALS = True
 FILESERVER_MATERIALS_DIR = Path(
-    r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт\ОАП\1. Проекты\Grand summary\Временное бд\Библиотека материалов"
+    r"\\fileserver\УТЗ\10 Служба технического директора\05 СКБт\ОАП\1. Проекты\Библиотека материалов\БД Материалов"
 )
-MATERIALS_DIR_NAME = "Библиотека материалов"
+MATERIALS_DIR_NAME = "БД Материалов"
 
 
 def materials_database_dir() -> Path:

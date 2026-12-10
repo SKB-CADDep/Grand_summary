@@ -204,17 +204,43 @@ def test_create_object_does_not_change_catalog_file(client):
     assert "ТЭЦ-2 (ст.5) К-300 (зав.T-202)" not in names
 
 
-def test_default_catalog_paths_use_the_work_folder(monkeypatch):
+def test_default_catalog_paths_use_the_fileserver(monkeypatch):
     monkeypatch.delenv("GRAND_SUMMARY_OBJECTS_FILE", raising=False)
     monkeypatch.delenv("GRAND_SUMMARY_OBJECTS_DIR", raising=False)
     monkeypatch.delenv("GRAND_SUMMARY_MATERIALS_DIR", raising=False)
     monkeypatch.delenv("GRAND_SUMMARY_DATA_DIR", raising=False)
-    from src.paths import materials_database_dir, objects_database_dir, objects_database_path, work_root
+    from src.paths import (
+        FILESERVER_MATERIALS_DIR,
+        FILESERVER_OBJECTS_DIR,
+        materials_database_dir,
+        objects_database_dir,
+        objects_database_path,
+    )
 
-    root = work_root()
-    assert objects_database_dir() == root / "временно бд объектов для тестов"
-    assert objects_database_path() == root / "временно бд объектов для тестов" / "projects.json"
-    assert materials_database_dir() == root / "Библиотека материалов"
+    assert objects_database_dir() == FILESERVER_OBJECTS_DIR
+    assert objects_database_path() == FILESERVER_OBJECTS_DIR / "projects.json"
+    assert materials_database_dir() == FILESERVER_MATERIALS_DIR
+
+
+def test_object_catalog_reads_json_files_from_folder(tmp_path, monkeypatch):
+    folder = tmp_path / "objects"
+    folder.mkdir()
+    (folder / "a.json").write_text(
+        '[{"ID_projects": "1", "factory_number": "A-1", "turbine_name": "К-100", '
+        '"station_name": "ТЭЦ", "station_number": "1", "series_turbines": "К-100", "kind": "steam"}]',
+        encoding="utf-8",
+    )
+    (folder / "b.json").write_text(
+        '{"ID_projects": "2", "factory_number": "B-2", "turbine_name": "К-200", '
+        '"station_name": "ГРЭС", "station_number": "2", "series_turbines": "К-200", "kind": "steam"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GRAND_SUMMARY_OBJECTS_DIR", str(folder))
+    monkeypatch.delenv("GRAND_SUMMARY_OBJECTS_FILE", raising=False)
+    from src.services.objects import read_object_catalog
+
+    ids = {item["ID_projects"] for item in read_object_catalog()}
+    assert ids == {"1", "2"}
 
 
 def test_relative_database_overrides_use_project_root(tmp_path, monkeypatch):

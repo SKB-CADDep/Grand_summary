@@ -30,11 +30,11 @@ def test_frozen_catalogs_live_in_the_work_folder(monkeypatch, tmp_path: Path):
     monkeypatch.delenv("GRAND_SUMMARY_MATERIALS_DIR", raising=False)
     monkeypatch.setenv("GRAND_SUMMARY_UPDATES_DIR", str(share))
 
-    from src.paths import materials_database_dir, objects_database_path, work_root
+    from src.paths import FILESERVER_MATERIALS_DIR, FILESERVER_OBJECTS_DIR, materials_database_dir, objects_database_path, work_root
 
     assert work_root() == share
-    assert objects_database_path() == share / "временно бд объектов для тестов" / "projects.json"
-    assert materials_database_dir() == share / "Библиотека материалов"
+    assert objects_database_path() == FILESERVER_OBJECTS_DIR / "projects.json"
+    assert materials_database_dir() == FILESERVER_MATERIALS_DIR
 
 
 def test_frozen_data_dir_is_next_to_the_exe(monkeypatch, tmp_path: Path):
