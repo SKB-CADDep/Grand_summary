@@ -842,13 +842,21 @@ class NotificationSettingsDialog(QDialog):
 
 
 class IssuedKindDialog(QDialog):
-    def __init__(self, parent: QWidget | None = None, *, title: str = "Тип выдачи", prompt: str = "") -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        title: str = "Тип выдачи",
+        prompt: str = "",
+        default_kind: str | None = None,
+        yes_no: bool = False,
+    ) -> None:
         super().__init__(parent)
         from desktop.ui.icons import issued_kind_icon
-        from src.issued_kinds import CHOICES, DEFAULT
+        from src.issued_kinds import CHOICES, DEFAULT, normalize_issued_kind
 
         self.setWindowTitle(title)
-        self.resize(420, 180)
+        self.resize(480, 260)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
@@ -862,9 +870,22 @@ class IssuedKindDialog(QDialog):
         self.combo = QComboBox()
         for key, name in CHOICES:
             self.combo.addItem(issued_kind_icon(key), name, key)
-        self.combo.setCurrentIndex(self.combo.findData(DEFAULT))
+        selected = normalize_issued_kind(default_kind, True) if default_kind else DEFAULT
+        index = self.combo.findData(selected)
+        self.combo.setCurrentIndex(index if index >= 0 else self.combo.findData(DEFAULT))
         layout.addWidget(self.combo)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        if yes_no:
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Yes | QDialogButtonBox.StandardButton.No)
+            yes = buttons.button(QDialogButtonBox.StandardButton.Yes)
+            no = buttons.button(QDialogButtonBox.StandardButton.No)
+            if yes is not None:
+                yes.setText("Да")
+                yes.setAutoDefault(False)
+            if no is not None:
+                no.setText("Нет")
+                no.setDefault(True)
+        else:
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -873,8 +894,14 @@ class IssuedKindDialog(QDialog):
         return str(self.combo.currentData() or "")
 
 
-def choose_issued_kind(parent: QWidget | None, title: str, prompt: str = "") -> str | None:
-    dialog = IssuedKindDialog(parent, title=title, prompt=prompt)
+def choose_issued_kind(
+    parent: QWidget | None,
+    title: str,
+    prompt: str = "",
+    default_kind: str | None = None,
+    yes_no: bool = False,
+) -> str | None:
+    dialog = IssuedKindDialog(parent, title=title, prompt=prompt, default_kind=default_kind, yes_no=yes_no)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
     return dialog.selected_kind()

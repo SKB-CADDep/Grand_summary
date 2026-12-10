@@ -42,6 +42,28 @@ def take_snap(workbook: dict | None, catalog: dict | None, extra: dict | None = 
     }
 
 
+def _cell_sig(cell: dict) -> tuple:
+    return (
+        cell.get("value"),
+        cell.get("draft_value"),
+        cell.get("status") or "empty",
+        cell.get("hyperlink"),
+        bool(cell.get("locked")),
+        bool(cell.get("unified")),
+        bool(cell.get("excel_highlight")),
+    )
+
+
+def changed_cells(from_cells: list[dict], to_cells: list[dict]) -> list[dict]:
+    previous = {cell_key(item["parameter_key"], item["column_key"]): item for item in from_cells}
+    result = []
+    for cell in to_cells:
+        old = previous.get(cell_key(cell["parameter_key"], cell["column_key"]))
+        if old is None or _cell_sig(old) != _cell_sig(cell):
+            result.append(cell)
+    return result
+
+
 def clear_keys(from_cells: list[dict], to_cells: list[dict]) -> list[dict]:
     keep = {cell_key(item["parameter_key"], item["column_key"]) for item in to_cells}
     return [

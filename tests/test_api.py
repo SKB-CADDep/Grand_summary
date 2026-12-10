@@ -251,13 +251,13 @@ def test_stage_mark_saved_on_stage_columns_only(client):
     workbook_id = client.post("/api/workbooks", json={"object_id": objects[0]["id"]}).json()["id"]
     saved = client.post(
         f"/api/workbooks/{workbook_id}/cells/stage_marks/s1/confirm",
-        json={"value": "ЦВД-1 (лев.)", "comment": "Структурное обозначение ступени"},
+        json={"value": "ЦВД (лев.)", "comment": "Структурное обозначение ступени"},
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["value"] == "ЦВД-1 (лев.)"
+    assert saved.json()["value"] == "ЦВД (лев.)"
     blocked = client.post(
         f"/api/workbooks/{workbook_id}/cells/stage_marks/s1/confirm",
-        json={"value": "ВД-1", "comment": "Структурное обозначение ступени"},
+        json={"value": "XYZ", "comment": "Структурное обозначение ступени"},
     )
     assert blocked.status_code == 400
     zku = client.get(f"/api/workbooks/{workbook_id}/catalog").json()["columns"]
@@ -853,6 +853,8 @@ def test_export_report_table_merges_adjacent_equal_values(client):
 
     assert adjacent_equal_spans(["150", "150", "200", "150", None, ""]) == [(0, 1)]
     assert adjacent_equal_spans(["", "", "12"]) == []
+    assert adjacent_equal_spans(["-", "-", "12", "12"]) == [(2, 3)]
+    assert adjacent_equal_spans(["150", "150", "-", "-"]) == [(0, 1)]
 
     objects = client.get("/api/objects").json()
     workbook_id = client.post("/api/workbooks", json={"object_id": objects[0]["id"]}).json()["id"]
@@ -880,6 +882,12 @@ def test_export_report_table_merges_adjacent_equal_values(client):
     assert span is not None
     assert span.get(qn("w:val")) == "2"
     assert "150" in data_cells[0].text
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    assert data_cells[0].paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.LEFT
+    v_align = first.tcPr.find(qn("w:vAlign"))
+    assert v_align is not None
+    assert v_align.get(qn("w:val")) == "center"
     assert data_cells[0]._tc is data_cells[1]._tc
     assert data_cells[2]._tc is not data_cells[0]._tc
     assert "200" in data_cells[2].text
@@ -1082,7 +1090,7 @@ def test_export_report_splits_into_two_named_tables_and_pdf(client):
     ).status_code == 200
     assert client.post(
         f"/api/workbooks/{sheet_id}/cells/{STAGE_MARK_KEY}/s2/confirm",
-        json={"value": "ЦВД-1 (лев.)", "comment": "Структурное обозначение ступени"},
+        json={"value": "ЦВД (лев.)", "comment": "Структурное обозначение ступени"},
     ).status_code == 200
     response = client.post(
         f"/api/workbooks/{sheet_id}/export-report-table",
@@ -1104,10 +1112,10 @@ def test_export_report_splits_into_two_named_tables_and_pdf(client):
     assert document.sections[0].header.paragraphs[0].alignment is not None
     captions = [paragraph.text for paragraph in document.paragraphs if paragraph.text.startswith("Таблица")]
     assert captions[0] == (
-        "Таблица 1 – Данные по диафрагмам и направляющим лопаткам СД, ЦВД-1 (лев.) турбины К-200 ТЭЦ-1 ст.3."
+        "Таблица 1 – Данные по диафрагмам и направляющим лопаткам СД, ЦВД (лев.) турбины К-200 ТЭЦ-1 ст.3."
     )
     assert captions[1] == (
-        "Таблица 2 – Данные по дискам и рабочим лопаткам СД, ЦВД-1 (лев.) турбины К-200 ТЭЦ-1 ст.3."
+        "Таблица 2 – Данные по дискам и рабочим лопаткам СД, ЦВД (лев.) турбины К-200 ТЭЦ-1 ст.3."
     )
     pdf = client.post(
         f"/api/workbooks/{sheet_id}/export-report-table",
@@ -1119,6 +1127,27 @@ def test_export_report_splits_into_two_named_tables_and_pdf(client):
     )
     assert pdf.status_code == 200, pdf.text
     assert pdf.headers["content-type"].startswith("application/pdf")
+    assert pdf.content.startswith(b"%PDF")
+
+
+def test_pdf_export_allows_unmapped_rows_and_special_note_text(client):
+    objects = client.get("/api/objects").json()
+    workbook_id = client.post("/api/workbooks", json={"object_id": objects[0]["id"]}).json()["id"]
+    note = client.post(
+        f"/api/workbooks/{workbook_id}/report-notes",
+        json={"parameter_key": "r098", "column_key": "s1", "text": "A & B < 10"},
+    )
+    assert note.status_code == 200, note.text
+    pdf = client.post(
+        f"/api/workbooks/{workbook_id}/export-report-table",
+        json={
+            "selected_parameter_keys": ["r098"],
+            "selected_column_keys": ["s1"],
+            "output_format": "pdf",
+            "report_type": "custom",
+        },
+    )
+    assert pdf.status_code == 200, pdf.text
     assert pdf.content.startswith(b"%PDF")
 
 
@@ -1260,6 +1289,110 @@ def test_session_restore_undo_draft_and_confirm(client):
     )
     assert undone.status_code == 200
     assert client.get(f"/api/workbooks/{workbook_id}/cells/r010/s1/history").json() == []
+
+
+def test_session_restore_redo_draft_and_confirm(client):
+    from desktop.history import changed_cells, clear_keys, take_snap
+
+    workbook_id = _workbook_id(client)
+    catalog = client.get(f"/api/workbooks/{workbook_id}/catalog").json()
+    before_book = client.get(f"/api/workbooks/{workbook_id}").json()
+    before = take_snap(before_book, catalog)
+    drafted = client.patch(f"/api/workbooks/{workbook_id}/cells/r010/s1", json={"value": "77"})
+    assert drafted.status_code == 200
+    after_book = client.get(f"/api/workbooks/{workbook_id}").json()
+    after = take_snap(after_book, catalog)
+    undone = client.post(
+        f"/api/workbooks/{workbook_id}/session-restore",
+        json={
+            "cells": changed_cells(after.get("cells") or [], before.get("cells") or []),
+            "clear_keys": [
+                {"parameter_key": item["parameter_key"], "column_key": item["column_key"]}
+                for item in clear_keys(after.get("cells") or [], before.get("cells") or [])
+            ],
+        },
+    )
+    assert undone.status_code == 200, undone.text
+    redone = client.post(
+        f"/api/workbooks/{workbook_id}/session-restore",
+        json={
+            "cells": changed_cells(before.get("cells") or [], after.get("cells") or []),
+            "clear_keys": [
+                {"parameter_key": item["parameter_key"], "column_key": item["column_key"]}
+                for item in clear_keys(before.get("cells") or [], after.get("cells") or [])
+            ],
+        },
+    )
+    assert redone.status_code == 200, redone.text
+    cells = {(item["parameter_key"], item["column_key"]): item for item in redone.json()["cells"]}
+    assert cells[("r010", "s1")]["status"] == "draft"
+    assert cells[("r010", "s1")]["draft_value"] == "77"
+
+    confirmed = client.post(
+        f"/api/workbooks/{workbook_id}/cells/r010/s1/confirm",
+        json={"value": "88", "comment": "Проверка повтора"},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    change_id = confirmed.json()["last_change_id"]
+    history = client.get(f"/api/workbooks/{workbook_id}/cells/r010/s1/history").json()
+    last = next(item for item in history if item["id"] == change_id)
+    confirmed_book = client.get(f"/api/workbooks/{workbook_id}").json()
+    confirmed_snap = take_snap(confirmed_book, catalog)
+    empty_snap = take_snap(before_book, catalog)
+    undone_confirm = client.post(
+        f"/api/workbooks/{workbook_id}/session-restore",
+        json={
+            "cells": changed_cells(confirmed_snap.get("cells") or [], empty_snap.get("cells") or []),
+            "clear_keys": [
+                {"parameter_key": item["parameter_key"], "column_key": item["column_key"]}
+                for item in clear_keys(confirmed_snap.get("cells") or [], empty_snap.get("cells") or [])
+            ],
+            "remove_change_ids": [change_id],
+        },
+    )
+    assert undone_confirm.status_code == 200, undone_confirm.text
+    redone_confirm = client.post(
+        f"/api/workbooks/{workbook_id}/session-restore",
+        json={
+            "cells": changed_cells(empty_snap.get("cells") or [], confirmed_snap.get("cells") or []),
+            "clear_keys": [
+                {"parameter_key": item["parameter_key"], "column_key": item["column_key"]}
+                for item in clear_keys(empty_snap.get("cells") or [], confirmed_snap.get("cells") or [])
+            ],
+            "add_changes": [
+                {
+                    "id": last["id"],
+                    "parameter_key": "r010",
+                    "column_key": "s1",
+                    "author": last.get("author") or "",
+                    "old_value": last.get("old_value"),
+                    "new_value": last.get("new_value"),
+                    "comment": last.get("comment") or "",
+                }
+            ],
+        },
+    )
+    assert redone_confirm.status_code == 200, redone_confirm.text
+    ids = {item["id"] for item in client.get(f"/api/workbooks/{workbook_id}/cells/r010/s1/history").json()}
+    assert change_id in ids
+    dup = client.post(
+        f"/api/workbooks/{workbook_id}/session-restore",
+        json={
+            "cells": [{"parameter_key": "r010", "column_key": "s1", "value": "88", "status": "confirmed"}],
+            "add_changes": [
+                {
+                    "id": change_id,
+                    "parameter_key": "r010",
+                    "column_key": "s1",
+                    "author": last.get("author") or "",
+                    "old_value": last.get("old_value"),
+                    "new_value": last.get("new_value"),
+                    "comment": last.get("comment") or "",
+                }
+            ],
+        },
+    )
+    assert dup.status_code == 200, dup.text
 
 
 def test_add_parameter_and_edit(client):
@@ -2307,7 +2440,7 @@ def test_issued_sheet_is_frozen_and_its_copy_hides_old_changes(client):
     cleared_sheet = client.get(f"/api/workbooks/{journal_id}").json()
     assert cleared_sheet["is_issued"] is False
     assert cleared_sheet["issued_kind"] == ""
-    assert cleared_sheet["show_change_highlight"] is True
+    assert cleared_sheet["show_change_highlight"] is False
 
 
 def test_import_excel_rejects_xls(client):
@@ -2700,7 +2833,7 @@ def test_issue_version_snapshots_main_and_resets_highlight(client):
     assert [item["comment"] for item in main_history] == ["Первая правка", "После выдачи"]
 
 
-def test_unissue_shows_change_highlight_again(client):
+def test_unissue_keeps_change_highlight_hidden(client):
     root_id = _workbook_id(client)
     saved = client.post(
         f"/api/workbooks/{root_id}/cells/r010/s1/confirm",
@@ -2723,7 +2856,7 @@ def test_unissue_shows_change_highlight_again(client):
     assert cleared.status_code == 200, cleared.text
     sheet = client.get(f"/api/workbooks/{issued_id}").json()
     assert sheet["is_issued"] is False
-    assert sheet["show_change_highlight"] is True
+    assert sheet["show_change_highlight"] is False
     cells = {(cell["parameter_key"], cell["column_key"]): cell for cell in sheet["cells"]}
     assert cells[("r010", "s1")]["excel_highlight"] is True
     assert cells[("r010", "s1")]["value"] == "120"

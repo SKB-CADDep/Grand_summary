@@ -59,12 +59,22 @@ def _show_error(message: str) -> None:
 
 
 def _ask_update(current: str, latest: str) -> bool:
-    text = (
-        f"Доступна новая версия Гранд сводки.\n\n"
-        f"Установлена: {current}\n"
-        f"На шаре:     {latest}\n\n"
-        f"Скачать её сейчас? Если отказаться, откроется текущая версия."
-    )
+    from src.services.release_sync import version_key
+
+    if version_key(latest) > version_key(current):
+        text = (
+            f"Доступна новая версия Гранд сводки.\n\n"
+            f"Установлена: {current}\n"
+            f"На шаре:     {latest}\n\n"
+            f"Скачать её сейчас? Если отказаться, откроется текущая версия."
+        )
+    else:
+        text = (
+            f"В манифесте на шаре указана другая версия Гранд сводки.\n\n"
+            f"Установлена: {current}\n"
+            f"На шаре:     {latest}\n\n"
+            f"Переключиться на версию с шары? Если отказаться, откроется текущая версия."
+        )
     if os.name != "nt":
         return True
     import ctypes
@@ -125,7 +135,7 @@ def main() -> None:
     remote = published_version(dist) if dist is not None and dist.is_dir() else None
     local = installed_version(app_root)
     try:
-        if remote and local and version_key(remote) > version_key(local) and not force:
+        if remote and local and version_key(remote) != version_key(local) and not force:
             current = release_exe(local, app_root)
             if current is not None and not _ask_update(local, remote):
                 _install_launcher(app_root)

@@ -9,16 +9,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Имена модулей для import. Должны покрывать все пакеты из requirements.txt
+# и прямые импорты программы (имя модуля ≠ имя pip: docx, multipart).
 CORE_MODULES = (
     "fastapi",
     "uvicorn",
+    "pydantic",
     "sqlalchemy",
     "openpyxl",
     "docx",
     "reportlab",
     "pytest",
     "httpx",
+    "multipart",
+    "starlette",
     "PyQt6",
+    *(("win32com",) if sys.platform == "win32" else ()),
 )
 
 

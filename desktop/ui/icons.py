@@ -4,12 +4,12 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 
-def _pix(size: int = 20) -> tuple[QPixmap, QPainter]:
+def _pix(size: int = 20, color: str = "#263238") -> tuple[QPixmap, QPainter]:
     pix = QPixmap(size, size)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    pen = QPen(QColor("#263238"), 1.6)
+    pen = QPen(QColor(color), 1.6)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
@@ -17,8 +17,8 @@ def _pix(size: int = 20) -> tuple[QPixmap, QPainter]:
     return pix, painter
 
 
-def eye_icon() -> QIcon:
-    pix, painter = _pix(20)
+def eye_icon(color: str = "#263238") -> QIcon:
+    pix, painter = _pix(20, color)
     path = QPainterPath()
     path.moveTo(2, 10)
     path.cubicTo(6, 4, 14, 4, 18, 10)
@@ -64,8 +64,8 @@ def issued_kind_icon(kind: str | None) -> QIcon:
     return flag_icon("#1f5e93")
 
 
-def pencil_icon() -> QIcon:
-    pix, painter = _pix(20)
+def pencil_icon(color: str = "#263238") -> QIcon:
+    pix, painter = _pix(20, color)
     painter.drawLine(4, 14, 16, 4)
     painter.drawLine(16, 4, 18, 6)
     painter.drawLine(18, 6, 6, 16)

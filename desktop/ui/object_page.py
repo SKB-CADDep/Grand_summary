@@ -24,6 +24,21 @@ from PyQt6.QtWidgets import (
 )
 
 
+_RECENT_COLUMN = 7
+_RECENT_MAX_WIDTH = 220
+
+
+def _recent_display(value: object) -> str:
+    raw = str(value or "").strip()
+    if not raw or raw == "—":
+        return "—"
+    if "\n" in raw:
+        parts = [line.strip() for line in raw.splitlines() if line.strip()]
+    else:
+        parts = [part.strip() for part in raw.split(";") if part.strip()]
+    return "\n".join(parts[:3]) or "—"
+
+
 def _format_when(value: object) -> str:
     if not value:
         return "—"
@@ -136,7 +151,7 @@ class ObjectPage(QWidget):
             "Кто изменил",
             "Кто начал",
             "Недавно",
-            "Подписаться на уведомления",
+            "Подписаться\nна уведомления",
         ]
         tips = [
             "Объект со сводкой",
@@ -158,11 +173,14 @@ class ObjectPage(QWidget):
         self.work_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.work_table.verticalHeader().setVisible(False)
         self.work_table.setWordWrap(True)
+        self.work_table.horizontalHeader().setMinimumHeight(40)
+        self.work_table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
         header = self.work_table.horizontalHeader()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
+        for index in range(1, 9):
+            header.setSectionResizeMode(index, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(_RECENT_COLUMN, QHeaderView.ResizeMode.Interactive)
         self.work_table.cellDoubleClicked.connect(self._open_work_row)
         self.work_table.viewport().installEventFilter(self)
         root.addWidget(self.work_table, 1)
@@ -342,13 +360,14 @@ class ObjectPage(QWidget):
                 _format_when(item.get("workbook_updated_at")),
                 item.get("last_edited_by") or "—",
                 item.get("started_by") or "—",
-                item.get("recent_summary") or "—",
+                _recent_display(item.get("recent_summary")),
             ]
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(value)
                 cell.setData(Qt.ItemDataRole.UserRole, item.get("id"))
-                if column == 7:
-                    cell.setToolTip(value)
+                if column == _RECENT_COLUMN:
+                    cell.setToolTip(value.replace("\n", "\n"))
+                    cell.setTextAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
                 self.work_table.setItem(index, column, cell)
             box = QCheckBox("подписаться")
             box.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -361,6 +380,8 @@ class ObjectPage(QWidget):
             box.toggled.connect(lambda checked, oid=object_id: self._emit_subscribe(oid, checked))
             self.work_table.setCellWidget(index, 8, box)
         self.work_table.resizeColumnsToContents()
+        recent_width = min(max(self.work_table.columnWidth(_RECENT_COLUMN), 120), _RECENT_MAX_WIDTH)
+        self.work_table.setColumnWidth(_RECENT_COLUMN, recent_width)
         self.work_table.resizeRowsToContents()
 
     def _emit_subscribe(self, object_id: str, subscribed: bool) -> None:

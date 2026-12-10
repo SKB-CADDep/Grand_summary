@@ -71,10 +71,9 @@ def column_by_key(columns: list[dict], key: str | None) -> dict | None:
 
 
 def _saved_change(cell: dict) -> bool:
+    """Правка пользователя в программе: подтверждение или перенос из треугольников, не импорт Excel."""
     if (cell.get("status") or "") == "draft":
         return False
-    if cell.get("excel_highlight"):
-        return True
     return (cell.get("status") or "") in {"confirmed", "triangle"}
 
 
@@ -453,8 +452,6 @@ class ReportPage(QWidget):
     note_add_requested = pyqtSignal(str, str, str, str)
     note_delete_requested = pyqtSignal(str, str)
     layout_changed = pyqtSignal(str, dict)
-    save_named_report_requested = pyqtSignal(str, str, dict)
-    open_saved_report_requested = pyqtSignal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -470,7 +467,6 @@ class ReportPage(QWidget):
         self._preview_windows: list[QDialog] = []
         self._notes: list[dict] = []
         self._layout: dict = {}
-        self._saved_reports: list[dict] = []
         self._loading = False
 
         root = QVBoxLayout(self)
@@ -500,30 +496,11 @@ class ReportPage(QWidget):
         self.sheet_combo.currentIndexChanged.connect(self._sheet_changed)
         sheet_box.addWidget(self.sheet_combo)
         toolbar.addLayout(sheet_box)
-        saved_box = QVBoxLayout()
-        saved_label = QLabel("Сохранённый отчёт")
-        saved_label.setProperty("role", "hint")
-        saved_box.addWidget(saved_label)
-        self.saved_combo = QComboBox()
-        self.saved_combo.setMinimumWidth(240)
-        self.saved_combo.currentIndexChanged.connect(self._saved_report_changed)
-        saved_box.addWidget(self.saved_combo)
-        toolbar.addLayout(saved_box)
-        save_box = QVBoxLayout()
-        save_hint = QLabel("Именной снимок")
-        save_hint.setProperty("role", "hint")
-        save_box.addWidget(save_hint)
-        self.save_report_btn = QPushButton("Сохранить отчёт")
-        self.save_report_btn.setToolTip("Сохранить текущий состав строк, столбцов и примечаний, чтобы открыть его позже")
-        self.save_report_btn.clicked.connect(self._prompt_save_report)
-        save_box.addWidget(self.save_report_btn)
-        toolbar.addLayout(save_box)
-        self.auto_save_hint = QLabel("Черновик листа сохраняется автоматически")
+        self.auto_save_hint = QLabel("Состав строк и столбцов этого листа запоминается сам")
         self.auto_save_hint.setProperty("role", "hint")
         toolbar.addWidget(self.auto_save_hint)
         toolbar.addStretch(1)
         root.addLayout(toolbar)
-        self.set_saved_reports([])
 
         self.table = QTableWidget()
         self.table.setObjectName("report-sheet")
@@ -631,22 +608,6 @@ class ReportPage(QWidget):
         self._rebuild()
         self._refresh_actions()
 
-    def set_saved_reports(self, reports: list[dict], selected_id: str | None = None) -> None:
-        self._saved_reports = list(reports)
-        current = selected_id if selected_id is not None else str(self.saved_combo.currentData() or "")
-        self.saved_combo.blockSignals(True)
-        self.saved_combo.clear()
-        self.saved_combo.addItem("Черновик листа", "")
-        for item in self._saved_reports:
-            self.saved_combo.addItem(item.get("name") or "Отчёт", item.get("id"))
-        index = self.saved_combo.findData(current)
-        self.saved_combo.setCurrentIndex(index if index >= 0 else 0)
-        self.saved_combo.blockSignals(False)
-        self._refresh_auto_save_hint()
-
-    def current_saved_report_id(self) -> str:
-        return str(self.saved_combo.currentData() or "")
-
     def layout_payload(self) -> dict:
         params, cols = self._selected_keys()
         return {
@@ -715,30 +676,6 @@ class ReportPage(QWidget):
             self._catalog, list(self._cells.values()), self.current_type()
         )
 
-    def apply_named_report(self, report: dict) -> None:
-        self._loading = True
-        try:
-            kind = str(report.get("report_type") or "custom")
-            index = self.type_combo.findData(kind)
-            if index >= 0:
-                self.type_combo.blockSignals(True)
-                self.type_combo.setCurrentIndex(index)
-                self.type_combo.blockSignals(False)
-            self._included_params = {str(key) for key in report.get("parameter_keys") or [] if key}
-            self._included_cols = {str(key) for key in report.get("column_keys") or [] if key}
-            self._notes = list(report.get("notes") or [])
-            by_type = dict((self._layout or {}).get("by_type") or {})
-            by_type[kind] = {
-                "parameter_keys": list(self._included_params),
-                "column_keys": list(self._included_cols),
-            }
-            self._layout = {"report_type": kind, "by_type": by_type}
-        finally:
-            self._loading = False
-        self._rebuild()
-        self._refresh_actions()
-        self._refresh_auto_save_hint()
-
     def _emit_layout(self) -> None:
         if self._loading:
             return
@@ -753,34 +690,6 @@ class ReportPage(QWidget):
         }
         self._layout = {"report_type": payload["report_type"], "by_type": by_type}
         self.layout_changed.emit(sheet_id, payload)
-        self._refresh_auto_save_hint()
-
-    def _refresh_auto_save_hint(self) -> None:
-        if self.current_saved_report_id():
-            self.auto_save_hint.setText("Изменения пишутся в выбранный сохранённый отчёт")
-        else:
-            self.auto_save_hint.setText("Черновик листа сохраняется автоматически")
-
-    def _saved_report_changed(self) -> None:
-        if self._loading:
-            return
-        report_id = self.current_saved_report_id()
-        if report_id:
-            self.open_saved_report_requested.emit(report_id)
-            return
-        sheet_id = self.current_sheet_id()
-        if sheet_id:
-            self.preview_requested.emit(sheet_id, self.current_type())
-        self._refresh_auto_save_hint()
-
-    def _prompt_save_report(self) -> None:
-        sheet_id = self.current_sheet_id() or self._sheet_id
-        if not sheet_id:
-            return
-        text, ok = QInputDialog.getText(self, "Сохранить отчёт", "Название отчёта")
-        if not ok or not text.strip():
-            return
-        self.save_named_report_requested.emit(sheet_id, text.strip(), self.layout_payload())
 
     def _sheet_changed(self) -> None:
         sheet_id = self.current_sheet_id()
@@ -858,6 +767,7 @@ class ReportPage(QWidget):
                 )
             )
             name.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            name.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             name.setBackground(QBrush(QColor(SECTION_BG if section else PARAM_BG)))
             if section:
                 font = name.font()
@@ -871,6 +781,7 @@ class ReportPage(QWidget):
                 )
             )
             unit_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            unit_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             unit_item.setBackground(QBrush(QColor(SECTION_BG if section else PARAM_BG)))
             self.table.setItem(row, 2, unit_item)
             if section:
@@ -886,7 +797,7 @@ class ReportPage(QWidget):
                     )
                 )
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 brush = _status_brush(cell, param.get("row_kind") or "editable")
                 if brush:
                     item.setBackground(brush)
@@ -1060,7 +971,7 @@ class ReportPage(QWidget):
                 )
             )
             unit_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            unit_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            unit_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             unit_item.setBackground(QBrush(QColor(SECTION_BG if section else PARAM_BG)))
             if section:
                 font = unit_item.font()
@@ -1076,7 +987,7 @@ class ReportPage(QWidget):
                     )
                 )
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 brush = _status_brush(cell, param.get("row_kind") or "editable")
                 if brush:
                     item.setBackground(brush)

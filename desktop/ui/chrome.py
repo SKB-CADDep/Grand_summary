@@ -16,6 +16,43 @@ from PyQt6.QtWidgets import (
 )
 
 from desktop.ui.icons import redo_icon, undo_icon
+from src.app_info import SUPPORT_MENU_TITLE
+
+
+class StatusBanner(QFrame):
+    def __init__(self, role: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("status-banner")
+        self.setProperty("role", role)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 8, 6, 8)
+        layout.setSpacing(8)
+        self._label = QLabel()
+        self._label.setWordWrap(True)
+        self._label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self._label, 1)
+        self.close_btn = QPushButton("×")
+        self.close_btn.setObjectName("banner-close")
+        self.close_btn.setToolTip("Закрыть")
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_btn.setFixedSize(24, 24)
+        self.close_btn.clicked.connect(self.dismiss)
+        layout.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.hide()
+
+    def setText(self, text: str) -> None:
+        self._label.setText(text or "")
+
+    def text(self) -> str:
+        return self._label.text()
+
+    def clear(self) -> None:
+        self._label.clear()
+
+    def dismiss(self) -> None:
+        self.clear()
+        self.hide()
 
 
 class MenuBar(QFrame):
@@ -26,6 +63,7 @@ class MenuBar(QFrame):
     journal_requested = pyqtSignal()
     guide_requested = pyqtSignal()
     notes_requested = pyqtSignal()
+    support_requested = pyqtSignal()
     undo_requested = pyqtSignal()
     redo_requested = pyqtSignal()
     save_project_requested = pyqtSignal()
@@ -81,6 +119,11 @@ class MenuBar(QFrame):
         self.notes_btn = self._menu_btn("Уведомления")
         self.notes_btn.setObjectName("guide-notes")
         self.notes_btn.clicked.connect(self.notes_requested.emit)
+
+        self.support_btn = self._menu_btn(SUPPORT_MENU_TITLE)
+        self.support_btn.setObjectName("guide-support")
+        self.support_btn.setToolTip("Открыть черновик письма в Outlook")
+        self.support_btn.clicked.connect(self.support_requested.emit)
         self._notes_unread = 0
         self._notes_pulse = False
         self._notes_timer = QTimer(self)
@@ -100,12 +143,13 @@ class MenuBar(QFrame):
 
         for widget in (
             self.file_btn,
-            self.project_btn,
             self.undo_btn,
             self.redo_btn,
+            self.project_btn,
             self.journal_btn,
             self.help_btn,
             self.notes_btn,
+            self.support_btn,
             self.guide_btn,
         ):
             layout.addWidget(widget)

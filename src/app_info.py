@@ -20,6 +20,12 @@ SHARED_UPDATES_DIR = Path(
     r"\\Fileserver\утз\10 Служба технического директора\05 СКБт\!Общая\grand_summary"
 )
 
+SUPPORT_MENU_TITLE = "🛠 Связаться с ОАП"
+SUPPORT_MAIL_TO = "nyagavrilova@utz.ru"
+SUPPORT_MAIL_CC = "pyagavrilov@utz.ru"
+SUPPORT_MAIL_SUBJECT = "GrandSummary"
+OUTLOOK_SUPPORT_ERROR_TITLE = "Связаться с ОАП"
+
 
 def local_app_root() -> Path:
     if sys.platform == "win32":

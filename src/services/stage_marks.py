@@ -19,7 +19,7 @@ STAGE_MARK_PARAMETER = {
 
 BASES = ("ВД", "СД", "НД")
 PREFIXES = ("", "Ч", "Ц")
-DIGITS = ("1", "2", "3")
+DIGITS = ("1", "2")
 SIDES = ("", " (лев.)", " (прав.)")
 
 _PATTERN = re.compile(
@@ -49,6 +49,8 @@ def parse_stage_mark(text: str | None) -> dict[str, str]:
         "digit": match.group("digit") or "",
         "side": match.group("side") or "",
     }
+    if not digits_allowed(parts["prefix"], parts["base"]) or parts["digit"] not in DIGITS:
+        parts["digit"] = ""
     _validate_parts(parts)
     return parts
 
@@ -72,7 +74,7 @@ def compose_stage_mark(prefix: str = "", base: str = "", digit: str = "", side: 
 
 
 def digits_allowed(prefix: str, base: str) -> bool:
-    return bool(base) and prefix == "Ц"
+    return prefix == "Ц" and base in {"СД", "НД"}
 
 
 def used_digits_for_base(base: str, marks: dict[str, str], current_column: str | None = None) -> set[str]:
@@ -119,8 +121,8 @@ def _validate_parts(parts: dict[str, str]) -> None:
     if base not in BASES:
         raise ValueError("Основа обозначения должна быть ВД, СД или НД")
     if digit and not digits_allowed(prefix, base):
-        raise ValueError("Цифры 1–3 доступны только для цилиндра (префикс «Ц»)")
+        raise ValueError("Номер цилиндра доступен только для СД и НД с префиксом «Ц»; у ВД номера нет")
     if digit and digit not in DIGITS:
-        raise ValueError("Номер цилиндра может быть 1, 2 или 3")
+        raise ValueError("Номер цилиндра может быть 1 или 2")
     if side and side not in SIDES:
         raise ValueError("Сторона указывается как (лев.) или (прав.)")

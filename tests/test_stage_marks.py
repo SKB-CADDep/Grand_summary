@@ -16,27 +16,42 @@ def test_compose_examples():
     assert compose_stage_mark("", "СД") == "СД"
     assert compose_stage_mark("", "НД") == "НД"
     assert compose_stage_mark("Ц", "СД", "1") == "ЦСД-1"
-    assert compose_stage_mark("Ц", "ВД", "1", " (лев.)") == "ЦВД-1 (лев.)"
+    assert compose_stage_mark("Ц", "ВД", "", " (лев.)") == "ЦВД (лев.)"
+    assert compose_stage_mark("Ц", "НД", "2", " (прав.)") == "ЦНД-2 (прав.)"
 
 
-def test_digits_only_with_cylinder_prefix():
+def test_digits_only_with_cylinder_prefix_on_sd_nd():
     assert not digits_allowed("", "ВД")
     assert not digits_allowed("Ч", "ВД")
-    assert digits_allowed("Ц", "ВД")
+    assert not digits_allowed("Ц", "ВД")
     assert digits_allowed("Ц", "СД")
+    assert digits_allowed("Ц", "НД")
+    assert not digits_allowed("Ц", "ВД")
 
 
-def test_vd_without_cylinder_cannot_take_digit():
+def test_vd_cannot_take_digit():
     try:
         compose_stage_mark("", "ВД", "1")
+        raise AssertionError("expected ValueError")
     except ValueError:
-        return
-    raise AssertionError("expected ValueError")
+        pass
+    try:
+        compose_stage_mark("Ц", "ВД", "1")
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+    try:
+        compose_stage_mark("Ц", "СД", "3")
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
 
 
 def test_parse_roundtrip():
-    for text in ("ЧВД", "ЦСД-1", "ЦВД-1 (лев.)", "НД", "ЦНД-3 (прав.)"):
+    for text in ("ЧВД", "ЦСД-1", "ЦВД (лев.)", "НД", "ЦНД-2 (прав.)"):
         assert normalize_stage_mark(text) == text
+    assert normalize_stage_mark("ЦВД-1 (лев.)") == "ЦВД (лев.)"
+    assert normalize_stage_mark("ЦНД-3 (прав.)") == "ЦНД (прав.)"
 
 
 def test_used_digits_skip_current_column():

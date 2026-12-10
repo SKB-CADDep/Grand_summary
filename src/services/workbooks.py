@@ -748,7 +748,7 @@ def set_sheet_issued(
         workbook.is_issued = False
         workbook.issued_kind = ""
         workbook.issued_snapshot_json = "[]"
-        workbook.show_change_highlight = True
+        workbook.show_change_highlight = False
         compact_sheet(session, workbook)
         summary = f"С листа «{workbook.sheet_name}» снята отметка выданной версии"
     workbook.updated_at = _now()
@@ -1541,9 +1541,12 @@ def restore_session(
         if change is not None:
             session.delete(change)
     for item in add_changes or []:
+        change_id = item.get("id")
+        if change_id and session.get(CellChange, change_id) is not None:
+            continue
         cell = get_or_create_cell(session, workbook, item["parameter_key"], item["column_key"])
         change = CellChange(
-            id=item.get("id") or _new_id(),
+            id=change_id or _new_id(),
             cell_id=cell.id,
             author=item.get("author") or username,
             old_value=item.get("old_value"),

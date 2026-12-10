@@ -80,8 +80,9 @@ def test_native_ui_imports_without_webengine():
     assert "Предпросмотр таблицы" in report_source
     assert "Выдать версию" in report_source
     assert "Добавить примечание" in report_source
-    assert "Сохранить отчёт" in report_source
-    assert "Черновик листа" in report_source
+    assert "Сохранить отчёт" not in report_source
+    assert "Черновик листа" not in report_source
+    assert "Состав строк и столбцов этого листа запоминается сам" in report_source
     from desktop.ui.report_page import PreviewHeader, _COLUMN_GROUP_TITLES
 
     assert _COLUMN_GROUP_TITLES["stage"] == "Ступени"
@@ -181,7 +182,7 @@ def test_object_tab_shows_work_summary(monkeypatch):
                 "workbook_updated_at": "2026-11-28T10:00:00+00:00",
                 "last_edited_by": "petr",
                 "started_by": "ivan",
-                "recent_summary": "Выдан лист 01.04.2026",
+                "recent_summary": "10.12: Выдан лист 01.04.2026; 09.12: Отчёт; 08.12: Импорт Excel",
                 "subscribed": True,
             },
         ],
@@ -195,9 +196,17 @@ def test_object_tab_shows_work_summary(monkeypatch):
     assert page.work_table.item(0, 5).text() == "petr"
     assert page.work_table.item(0, 6).text() == "ivan"
     assert page.work_table.horizontalHeaderItem(7).text() == "Недавно"
-    assert page.work_table.horizontalHeaderItem(8).text() == "Подписаться на уведомления"
+    assert "Подписаться" in page.work_table.horizontalHeaderItem(8).text()
     assert "выдача" in page.work_table.horizontalHeaderItem(7).toolTip().casefold()
-    assert page.work_table.item(0, 7).text() == "Выдан лист 01.04.2026"
+    recent = page.work_table.item(0, 7).text()
+    assert recent.count("\n") == 2
+    assert "Выдан лист" in recent
+    assert "Отчёт" in recent
+    page.resize(1280, 720)
+    page.show()
+    app.processEvents()
+    assert page.work_table.columnWidth(7) <= 220
+    assert page.work_table.horizontalScrollBar().maximum() == 0
     from PyQt6.QtWidgets import QCheckBox
 
     box = page.work_table.cellWidget(0, 8)
@@ -554,6 +563,7 @@ def test_triangle_caption_and_flow_path_number_column(monkeypatch):
 def test_material_cell_editor_filters_typed_text(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QColor
     from PyQt6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
 
     app = QApplication.instance() or QApplication([])
@@ -561,9 +571,11 @@ def test_material_cell_editor_filters_typed_text(monkeypatch):
 
     table = QTableWidget(1, 1)
     item = QTableWidgetItem("")
+    item.setBackground(QColor("#fff59d"))
     item.setData(OPTIONS_ROLE, ["12Х13", "12Х18Н10Т", "20Х13", "Сталь 20"])
     table.setItem(0, 0, item)
     editor = CellDelegate(table).createEditor(table, None, table.model().index(0, 0))
+    assert "#fff59d" in editor.styleSheet().casefold()
     completer = editor.completer()
     assert completer is not None
     assert completer.filterMode() == Qt.MatchFlag.MatchContains
@@ -689,6 +701,47 @@ def test_project_menu_lists_former_table_actions(monkeypatch):
     app.processEvents()
 
 
+def test_status_banner_can_be_closed(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    from desktop.ui.chrome import StatusBanner
+
+    banner = StatusBanner("ok")
+    banner.setText("Проект сохранён")
+    banner.show()
+    assert banner.isVisible()
+    banner.close_btn.click()
+    assert banner.isHidden()
+    assert banner.text() == ""
+    app.processEvents()
+
+
+def test_issued_kind_dialog_yes_no_opens(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QPushButton
+
+    app = QApplication.instance() or QApplication([])
+    from desktop.ui.dialogs import IssuedKindDialog
+
+    dialog = IssuedKindDialog(
+        None,
+        title="Выдать версию",
+        prompt="Вы уверены, что хотите выдать версию?",
+        default_kind="preliminary",
+        yes_no=True,
+    )
+    assert dialog.combo.count() == 3
+    assert dialog.combo.currentData() == "preliminary"
+    box = dialog.findChild(QDialogButtonBox)
+    assert box is not None
+    labels = [button.text() for button in box.findChildren(QPushButton)]
+    assert "Да" in labels
+    assert "Нет" in labels
+    app.processEvents()
+
+
 def test_user_journal_is_its_own_menu_button(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication, QPushButton
@@ -697,6 +750,9 @@ def test_user_journal_is_its_own_menu_button(monkeypatch):
     from desktop.ui.chrome import MenuBar
 
     bar = MenuBar()
+    layout = bar.layout()
+    assert layout.indexOf(bar.undo_btn) < layout.indexOf(bar.project_btn)
+    assert layout.indexOf(bar.project_btn) < layout.indexOf(bar.journal_btn)
     help_labels = [action.text() for action in bar.help_btn.menu().actions()]
     assert "Журнал изменений пользователей" not in help_labels
     journal = next(
@@ -705,6 +761,23 @@ def test_user_journal_is_its_own_menu_button(monkeypatch):
     opened: list[bool] = []
     bar.journal_requested.connect(lambda: opened.append(True))
     journal.click()
+    assert opened == [True]
+    app.processEvents()
+
+
+def test_support_menu_opens_outlook_draft(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication, QPushButton
+
+    app = QApplication.instance() or QApplication([])
+    from desktop.ui.chrome import MenuBar
+    from src.app_info import SUPPORT_MENU_TITLE
+
+    bar = MenuBar()
+    support = next(button for button in bar.findChildren(QPushButton) if button.text() == SUPPORT_MENU_TITLE)
+    opened: list[bool] = []
+    bar.support_requested.connect(lambda: opened.append(True))
+    support.click()
     assert opened == [True]
     app.processEvents()
 
@@ -736,7 +809,7 @@ def test_history_presentation_opens_from_the_history_panel(monkeypatch):
 def test_sheet_compare_opens_id_table_with_orange_diffs(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QApplication, QCheckBox, QPushButton, QWidget
+    from PyQt6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton, QWidget
 
     app = QApplication.instance() or QApplication([])
     from desktop.ui.compare_window import SheetCompareWindow
@@ -776,8 +849,9 @@ def test_sheet_compare_opens_id_table_with_orange_diffs(monkeypatch):
     assert [box.text() for box in window.findChildren(QCheckBox)] == ["15.03.2026", "01.04.2026"]
     labels_btn = [button.text() for button in window.findChildren(QPushButton)]
     assert "Отметить все" in labels_btn
-    assert "Экспорт в Word" in labels_btn
-    assert "Экспорт в PDF" in labels_btn
+    assert "Экспорт в Word" not in labels_btn
+    assert "Экспорт в PDF" not in labels_btn
+    assert not any("Отчёт как на вкладке" in (label.text() or "") for label in window.findChildren(QLabel))
     window._set_all_sheets(True)
     assert [box.isChecked() for box in window.findChildren(QCheckBox)] == [True, True]
     window._set_all_sheets(False)
@@ -822,10 +896,6 @@ def test_sheet_compare_opens_id_table_with_orange_diffs(monkeypatch):
     )
     assert window.stack.currentIndex() == 1
     assert window.table_page.history_panel.isHidden() is False
-    window.report_type.setCurrentIndex(window.report_type.findData("short"))
-    params, cols = window._report_keys()
-    assert "r010" in params
-    assert cols == ["s1"]
     item = window.table_page.table.item(0, DATA_COLUMN)
     assert item.text() == "140"
     assert item.background().color().name() == IMPORTED
@@ -1226,10 +1296,16 @@ def test_main_table_is_read_only_until_edit_mode(monkeypatch):
     )
     item = page.table.item(0, FROZEN_COLUMNS)
     assert page.table_mode == "view"
+    assert page.view_btn.property("active") is True
+    assert page.edit_btn.property("active") is False
+    assert page.mode_switch.track.position == 0.0
     assert page.table.editTriggers() == QAbstractItemView.EditTrigger.NoEditTriggers
     assert not bool(item.flags() & Qt.ItemFlag.ItemIsEditable)
     assert page._can_paste() is False
     page.set_mode("edit")
+    assert page.view_btn.property("active") is False
+    assert page.edit_btn.property("active") is True
+    assert page.mode_switch.track.position == 1.0
     item = page.table.item(0, FROZEN_COLUMNS)
     assert page.table.editTriggers() != QAbstractItemView.EditTrigger.NoEditTriggers
     assert bool(item.flags() & Qt.ItemFlag.ItemIsEditable)
@@ -1468,6 +1544,45 @@ def test_id_table_header_uses_the_same_horizontal_scroll_as_the_body():
     assert table.columnWidth(1) == 280
     assert table.horizontalHeader().sectionSize(1) == 280
     assert table.frozen.columnWidth(1) == 280
+    table.frozen.horizontalHeader().resizeSection(2, 90)
+    app.processEvents()
+    assert table.columnWidth(2) == 90
+    assert table.frozen.columnWidth(2) == 90
+    frozen_width = sum(table.columnWidth(index) for index in range(4))
+    assert table.frozen.width() == frozen_width
+    table.close()
+    app.processEvents()
+
+
+def test_reveal_cell_centers_in_area_right_of_frozen_columns():
+    from PyQt6.QtWidgets import QApplication, QTableWidgetItem
+
+    app = QApplication.instance() or QApplication([])
+    from desktop.ui.sheet_table import FrozenSheetTable
+    from desktop.ui.style import APP_QSS
+
+    table = FrozenSheetTable()
+    table.setStyleSheet(APP_QSS)
+    table.setColumnCount(10)
+    table.setRowCount(3)
+    for column in range(10):
+        table.setHorizontalHeaderItem(column, QTableWidgetItem(str(column)))
+        table.setColumnWidth(column, 80 if column < 4 else 100)
+        table.setItem(0, column, QTableWidgetItem("x"))
+    table.resize(640, 240)
+    table.show()
+    app.processEvents()
+    table.sync_frozen()
+    table.reveal_cell(0, 7)
+    app.processEvents()
+    frozen = table.frozen_width()
+    left = table.columnViewportPosition(7)
+    assert left >= frozen - 1
+    view = table.viewport().width()
+    assert left + table.columnWidth(7) <= view + table.columnWidth(7)
+    mid = (frozen + view) / 2
+    center = left + table.columnWidth(7) / 2
+    assert abs(center - mid) <= table.columnWidth(7)
     table.close()
     app.processEvents()
 
@@ -1616,7 +1731,7 @@ def test_custom_report_starts_selected_and_marks_saved_changes():
         ],
         sheet_id="sheet",
     )
-    assert page._included_params == {"r010", "r047"}
+    assert page._included_params == {"r010"}
     assert page._included_cols == {"s1"}
     page.type_combo.setCurrentIndex(page.type_combo.findData("short"))
     assert page.current_type() == "short"
@@ -1627,7 +1742,7 @@ def test_custom_report_starts_selected_and_marks_saved_changes():
     assert page._included_cols == {"s1", "s2"}
     page.use_custom_report()
     assert page.current_type() == "custom"
-    assert page._included_params == {"r010", "r047"}
+    assert page._included_params == {"r010"}
     assert page._included_cols == {"s1"}
     from desktop.ui.report_page import _status_brush
 
@@ -1771,9 +1886,9 @@ def test_stage_mark_digit_menu_shows_plain_numbers_without_hyphen(monkeypatch):
     from desktop.ui.stage_mark_editor import StageMarkEditor
 
     editor = StageMarkEditor()
-    assert editor._digit_choices() == [("", "без номера"), ("1", "1"), ("2", "2"), ("3", "3")]
+    assert editor._digit_choices() == [("", "без номера"), ("1", "1"), ("2", "2")]
     editor.set_taken_digits({"2"})
-    assert editor._digit_choices() == [("", "без номера"), ("1", "1"), ("3", "3")]
+    assert editor._digit_choices() == [("", "без номера"), ("1", "1")]
     editor.set_value("ЦСД-1")
     assert editor.value() == "ЦСД-1"
     editor.close()
@@ -1782,6 +1897,8 @@ def test_stage_mark_digit_menu_shows_plain_numbers_without_hyphen(monkeypatch):
 
 def test_stage_mark_row_merges_frozen_columns_and_hosts_editor(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QFont, QFontMetrics
     from PyQt6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
@@ -1818,6 +1935,12 @@ def test_stage_mark_row_merges_frozen_columns_and_hosts_editor(monkeypatch):
     )
     assert page.table.columnSpan(0, 0) == 4
     assert page.table.item(0, 0).text() == STAGE_MARK_LABEL
+    assert page.table.item(0, 0).textAlignment() & Qt.AlignmentFlag.AlignHCenter
+    header_font = QFont(page.table.font())
+    header_font.setBold(True)
+    header_font.setPointSize(10)
+    assert page.table.columnWidth(0) <= QFontMetrics(header_font).horizontalAdvance("№") + 12
+    assert page.table.columnWidth(0) < QFontMetrics(page.table.font()).horizontalAdvance(STAGE_MARK_LABEL)
     assert page.table.item(1, 1).text().startswith("Характеристики проточной части")
     editor = page.table.cellWidget(0, 4)
     assert isinstance(editor, StageMarkEditor)
@@ -1826,6 +1949,31 @@ def test_stage_mark_row_merges_frozen_columns_and_hosts_editor(monkeypatch):
     assert page.table.cellWidget(0, 5) is None
     page.close()
     app.processEvents()
+
+
+def test_changed_cells_sends_only_the_diff():
+    from desktop.history import changed_cells, clear_keys
+
+    before = [
+        {"parameter_key": "r010", "column_key": "s1", "value": "1", "status": "confirmed", "locked": False, "unified": False, "excel_highlight": False},
+        {"parameter_key": "r010", "column_key": "s2", "value": "2", "status": "confirmed", "locked": False, "unified": False, "excel_highlight": False},
+    ]
+    after = [
+        {"parameter_key": "r010", "column_key": "s1", "value": "9", "draft_value": "9", "status": "draft", "locked": False, "unified": False, "excel_highlight": False},
+        {"parameter_key": "r010", "column_key": "s2", "value": "2", "status": "confirmed", "locked": False, "unified": False, "excel_highlight": False},
+    ]
+    patch = changed_cells(before, after)
+    assert len(patch) == 1
+    assert patch[0]["parameter_key"] == "r010"
+    assert patch[0]["column_key"] == "s1"
+    assert patch[0]["status"] == "draft"
+    assert clear_keys(after, before) == []
+    removed = [
+        {"parameter_key": "r010", "column_key": "s1", "value": "1", "status": "confirmed"},
+        {"parameter_key": "r099", "column_key": "s1", "value": "x", "status": "confirmed"},
+    ]
+    keys = clear_keys(removed, before)
+    assert {(item["parameter_key"], item["column_key"]) for item in keys} == {("r099", "s1")}
 
 
 def test_take_snap_keeps_unified_highlight_and_notes():
@@ -1870,6 +2018,8 @@ def test_undo_history_survives_sheet_switch_and_records_any_action():
     assert '"kind": "copy_sheet"' in source
     assert '"kind": "import_excel"' in source
     assert '"kind": "issue_version"' in source
+    assert "Вы уверены, что хотите выдать версию?" in source
+    assert "choose_issued_kind" in inspect.getsource(MainWindow.issue_version)
     assert "issued_kind_for_report_type" in source
     assert "Перенос из треугольников" in source
     assert "Унификация ячейки" in source
@@ -1881,5 +2031,11 @@ def test_undo_history_survives_sheet_switch_and_records_any_action():
     assert "if not self.can_write or self.busy:" in run_history
     assert "not self.workbook" not in run_history
     apply_history = inspect.getsource(MainWindow._apply_history)
-    assert "_open_sheet_quiet" in apply_history
+    assert "_reveal_after_history" in apply_history
     assert "_apply_command" in apply_history
+    restore = inspect.getsource(MainWindow._restore_snap)
+    assert "changed_cells" in restore
+    extra = inspect.getsource(MainWindow._change_extra)
+    assert "reversed(log)" in extra
+    assert "log[0]" not in inspect.getsource(MainWindow._confirm)
+    assert "log[0]" not in inspect.getsource(MainWindow._add_comment)

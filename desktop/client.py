@@ -273,15 +273,6 @@ class ApiClient:
             )
         )
 
-    def saved_reports(self, workbook_id: str) -> list:
-        return self._json(self._http.get(f"/api/workbooks/{workbook_id}/saved-reports"))
-
-    def create_saved_report(self, workbook_id: str, body: dict) -> dict:
-        return self._json(self._http.post(f"/api/workbooks/{workbook_id}/saved-reports", json=body))
-
-    def update_saved_report(self, workbook_id: str, report_id: str, body: dict) -> dict:
-        return self._json(self._http.patch(f"/api/workbooks/{workbook_id}/saved-reports/{report_id}", json=body))
-
     def export_report_table(
         self,
         workbook_id: str,

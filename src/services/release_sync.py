@@ -129,22 +129,31 @@ def release_exe(
     return None
 
 
+def _newest_release_name(root: Path, exe_name: str, releases_subdir: str) -> str:
+    chosen = ""
+    releases = Path(root) / releases_subdir
+    if not releases.is_dir():
+        return chosen
+    for child in releases.iterdir():
+        if not child.is_dir() or not _numeric_version(child.name):
+            continue
+        if release_exe(child.name, root, exe_name, releases_subdir=releases_subdir) is None:
+            continue
+        if version_key(child.name) > version_key(chosen):
+            chosen = child.name
+    return chosen
+
+
 def published_version(dist: Path) -> str | None:
-    """Версия с шары: более новая папка в releases, иначе версия из manifest.json."""
+    """Версия с шары — active_version из manifest.json, если этот релиз лежит в releases."""
     manifest = read_manifest(dist)
-    chosen = manifest["active_version"] if manifest else ""
     exe_name = manifest["exe_name"] if manifest else APP_EXE_NAME
     releases_name = manifest["releases_subdir"] if manifest else "releases"
-    releases = Path(dist) / releases_name
-    if releases.is_dir():
-        for child in releases.iterdir():
-            if not child.is_dir() or not _numeric_version(child.name):
-                continue
-            if release_exe(child.name, dist, exe_name, releases_subdir=releases_name) is None:
-                continue
-            if version_key(child.name) > version_key(chosen):
-                chosen = child.name
-    return chosen or None
+    if manifest:
+        active = manifest["active_version"]
+        if release_exe(active, dist, exe_name, releases_subdir=releases_name) is not None:
+            return active
+    return _newest_release_name(dist, exe_name, releases_name) or None
 
 
 def installed_version(app_root: Path) -> str | None:
@@ -232,7 +241,7 @@ def resolve_app_exe(*, dist: Path | None, app_root: Path, progress=None) -> Path
         )
     if remote_version and (
         local_version is None
-        or version_key(remote_version) > version_key(local_version)
+        or version_key(remote_version) != version_key(local_version)
         or refresh_same_version
     ):
         if release_exe(remote_version, root, exe_name) is None or refresh_same_version:

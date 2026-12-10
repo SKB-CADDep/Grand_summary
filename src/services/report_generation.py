@@ -37,8 +37,8 @@ _A3_LANDSCAPE_HEIGHT = Mm(297)
 _MARGIN_LR_EMU = 320040
 _MARGIN_TB_EMU = 365760
 _PAGE_CONTENT_TWIPS = (15_120_000 - 2 * _MARGIN_LR_EMU) // 635
-_NAME_WIDTH = 4431
-_DESIGNATION_WIDTH = 1280
+_NAME_WIDTH = 4071
+_DESIGNATION_WIDTH = 1640
 _UNIT_WIDTH = 1108
 _STAGE_WIDTH = 1020
 _FROZEN_WIDTH = _NAME_WIDTH + _DESIGNATION_WIDTH + _UNIT_WIDTH
@@ -278,12 +278,28 @@ def preview_tables(
     ]
 
 
+_PLACEHOLDER_VALUES = {"-", "–", "—", "−", "‐"}
+
+
+def _cell_text(key) -> str:
+    if key is None:
+        return ""
+    if isinstance(key, tuple):
+        return str(key[0] or "").strip() if key else ""
+    return str(key).strip()
+
+
+def is_mergeable_cell_text(text: str | None) -> bool:
+    cleaned = (text or "").strip()
+    return bool(cleaned) and cleaned not in _PLACEHOLDER_VALUES
+
+
 def adjacent_equal_spans(values: list) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     index = 0
     while index < len(values):
         key = values[index]
-        if key in {None, ""}:
+        if not is_mergeable_cell_text(_cell_text(key)):
             index += 1
             continue
         end = index + 1
@@ -297,7 +313,7 @@ def adjacent_equal_spans(values: list) -> list[tuple[int, int]]:
 
 def _cell_merge_key(text: str, note_numbers: list[int] | None = None):
     cleaned = (text or "").strip()
-    if not cleaned:
+    if not is_mergeable_cell_text(cleaned):
         return None
     return (cleaned, tuple(note_numbers or ()))
 
@@ -310,13 +326,38 @@ def _clear_cell_body(cell) -> None:
     tc.append(OxmlElement("w:p"))
 
 
+def _set_cell_v_align(tc, value: str = "center") -> None:
+    tc_pr = tc.find(qn("w:tcPr"))
+    if tc_pr is None:
+        tc_pr = OxmlElement("w:tcPr")
+        tc.insert(0, tc_pr)
+    align = tc_pr.find(qn("w:vAlign"))
+    if align is None:
+        align = OxmlElement("w:vAlign")
+        tc_pr.append(align)
+    align.set(qn("w:val"), value)
+
+
+def _align_table_cell_text(cell) -> None:
+    for paragraph in cell.paragraphs:
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        props = paragraph._p.get_or_add_pPr()
+        align = props.find(qn("w:jc"))
+        if align is None:
+            align = OxmlElement("w:jc")
+            props.append(align)
+        align.set(qn("w:val"), "left")
+    _set_cell_v_align(cell._tc)
+
+
 def _merge_adjacent_table_cells(table, row_index: int, start_col: int, values: list) -> None:
     for first, last in reversed(adjacent_equal_spans(values)):
         left = start_col + first
         right = start_col + last
         for col in range(left + 1, right + 1):
             _clear_cell_body(table.cell(row_index, col))
-        table.cell(row_index, left).merge(table.cell(row_index, right))
+        merged = table.cell(row_index, left).merge(table.cell(row_index, right))
+        _align_table_cell_text(merged)
 
 
 def _write_matrix(
@@ -334,10 +375,13 @@ def _write_matrix(
     table = document.add_table(rows=1 + len(row_specs), cols=1 + len(col_specs))
     table.style = "Table Grid"
     table.cell(0, 0).text = "Наименование параметра"
+    _align_table_cell_text(table.cell(0, 0))
     for index, col in enumerate(col_specs, start=1):
         table.cell(0, index).text = col["label"]
+        _align_table_cell_text(table.cell(0, index))
     for row_index, (param_key, label) in enumerate(row_specs, start=1):
         table.cell(row_index, 0).text = label
+        _align_table_cell_text(table.cell(row_index, 0))
         merge_keys = []
         for col_index, col in enumerate(col_specs, start=1):
             value = (current.get(param_key) or {}).get(col["key"])
@@ -352,8 +396,9 @@ def _write_matrix(
                 paragraph.add_run(value or "")
             if shade:
                 _set_cell_shading(cell, _fill_for(value, old, bool(value)))
+            _align_table_cell_text(cell)
             cleaned = str(value or "").strip()
-            merge_keys.append((cleaned, url or "") if cleaned else None)
+            merge_keys.append((cleaned, url or "") if is_mergeable_cell_text(cleaned) else None)
         _merge_adjacent_table_cells(table, row_index, 1, merge_keys)
 
 
@@ -541,8 +586,7 @@ def _keys_by_export_table(parameters: list[dict], selected_keys: set[str]) -> di
         if item.get("row_kind") in {"section", "stage_mark"} or key not in selected_keys:
             continue
         table = export_table_number(item)
-        if table in buckets:
-            buckets[table].append(key)
+        buckets[table if table in buckets else 1].append(key)
     return buckets
 
 
@@ -639,6 +683,7 @@ def _write_table_cell(
     width: int,
     fill: str | None = None,
     note_numbers: list[int] | None = None,
+    nowrap: bool = False,
 ) -> None:
     for child in list(tc):
         if child.tag == qn("w:p"):
@@ -649,6 +694,9 @@ def _write_table_cell(
     spacing.set(qn("w:before"), "0")
     spacing.set(qn("w:after"), "0")
     paragraph_props.append(spacing)
+    jc = OxmlElement("w:jc")
+    jc.set(qn("w:val"), "left")
+    paragraph_props.append(jc)
     paragraph.append(paragraph_props)
     value = text or ""
     if value or not note_numbers:
@@ -657,19 +705,16 @@ def _write_table_cell(
         paragraph.append(_cell_run("*"))
         paragraph.append(_cell_run(str(number), superscript=True))
     tc.append(paragraph)
+    _set_cell_v_align(tc)
     tc_pr = tc.find(qn("w:tcPr"))
-    if tc_pr is None:
-        tc_pr = OxmlElement("w:tcPr")
-        tc.insert(0, tc_pr)
-    align = OxmlElement("w:vAlign")
-    align.set(qn("w:val"), "center")
-    tc_pr.append(align)
     tc_w = tc_pr.find(qn("w:tcW"))
     if tc_w is None:
         tc_w = OxmlElement("w:tcW")
         tc_pr.append(tc_w)
     tc_w.set(qn("w:w"), str(width))
     tc_w.set(qn("w:type"), "dxa")
+    if nowrap and tc_pr.find(qn("w:noWrap")) is None:
+        tc_pr.append(OxmlElement("w:noWrap"))
     if fill:
         shading = OxmlElement("w:shd")
         shading.set(qn("w:fill"), fill)
@@ -808,14 +853,16 @@ def build_id_table_pdf(
 ) -> bytes:
     from src.services.report_pdf import render_id_table_pdf
 
-    return render_id_table_pdf(
-        prepare_id_table_export(
-            workbook,
-            selected_parameter_keys,
-            selected_column_keys,
-            report_type=report_type,
-        )
+    payload = prepare_id_table_export(
+        workbook,
+        selected_parameter_keys,
+        selected_column_keys,
+        report_type=report_type,
     )
+    try:
+        return render_id_table_pdf(payload)
+    except Exception as exc:
+        raise ValueError(f"Не удалось собрать PDF: {exc}") from exc
 
 
 def _add_appendix_header(document: Document, text: str) -> None:
@@ -865,10 +912,20 @@ def _add_id_data_table(
         body.append(row)
     for row_index, row in enumerate(body):
         fill = HEADER_FILL if row_index == 0 or parameters[row_index - 1].get("row_kind") in {"section", "stage_mark"} else None
-        for tc, (text, numbers), width in zip(table._tbl.tr_lst[row_index].tc_lst, row, widths):
-            _write_table_cell(tc, text or "", width, fill, numbers)
+        for col_index, (tc, (text, numbers), width) in enumerate(
+            zip(table._tbl.tr_lst[row_index].tc_lst, row, widths)
+        ):
+            _write_table_cell(
+                tc,
+                text or "",
+                width,
+                fill,
+                numbers,
+                nowrap=row_index == 0 and col_index == 1,
+            )
         if row_index > 0 and parameters[row_index - 1].get("row_kind") == "stage_mark":
-            table.cell(row_index, 0).merge(table.cell(row_index, 2))
+            merged = table.cell(row_index, 0).merge(table.cell(row_index, 2))
+            _align_table_cell_text(merged)
         if row_index > 0 and parameters[row_index - 1].get("row_kind") not in {"section", "stage_mark"}:
             _merge_adjacent_table_cells(
                 table,

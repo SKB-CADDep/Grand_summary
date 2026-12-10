@@ -21,8 +21,8 @@ from PyQt6.QtWidgets import (
 )
 
 from desktop.client import ApiClient, ApiError
-from desktop.history import clear_keys, expected_at, take_snap, workbook_with_cell
-from desktop.ui.chrome import MenuBar, TabStrip, Workspace
+from desktop.history import changed_cells, clear_keys, expected_at, take_snap, workbook_with_cell
+from desktop.ui.chrome import MenuBar, StatusBanner, TabStrip, Workspace
 from desktop.ui.dialogs import (
     ChangelogDialog,
     GuideChoiceDialog,
@@ -39,15 +39,39 @@ from desktop.ui.compare_window import SheetCompareWindow
 from desktop.ui.table_page import TablePage
 from desktop.ui.triangle_page import TrianglePage
 
+_CELL_HISTORY_KINDS = {"draft", "confirm", "discard", "unify", "comment"}
+_COMMAND_HISTORY_KINDS = {
+    "rename_sheet",
+    "primary_sheet",
+    "highlight",
+    "sheet_issued",
+    "copy_sheet",
+    "issue_version",
+    "import_excel",
+    "multi_restore",
+    "notes",
+}
+_TAB_INDEX = {"object": 0, "table": 1, "triangles": 2, "report": 3}
+_SNAP_META_KEYS = (
+    "extra_columns",
+    "column_overrides",
+    "deleted_columns",
+    "extra_parameters",
+    "parameter_overrides",
+    "deleted_parameters",
+    "report_notes",
+)
+
 APP_TOUR = [
     {
         "title": "Меню и справка",
         "lead": "Верхняя полоса управляет окном и возвращает к этому обучению.",
         "points": [
             "«Файл → Обновить» заново загружает объекты, открытую сводку и уведомления.",
-            "Стрелки назад и вперёд отменяют и повторяют любое действие этой сессии, как в Word: Ctrl+Z и Ctrl+Y.",
+            "Стрелки назад и вперёд отменяют и повторяют любое действие этой сессии, как в Word: Ctrl+Z и Ctrl+Y. После этого открывается вкладка и ячейка, где было это действие.",
             "«Журнал изменений пользователей» показывает, кто и какие значения правил.",
             "«Справка» открывает инструкцию, сведения о программе и журнал изменений приложения.",
+            "«🛠 Связаться с ОАП» открывает черновик письма в Outlook на отдел автоматизации проектирования.",
             "Круглая кнопка «?» в любой момент запускает обучение заново.",
         ],
         "target": "guide-menu",
@@ -90,7 +114,7 @@ APP_TOUR = [
         "lead": "Эта вкладка открывает таблицу исходных данных выбранного объекта.",
         "points": [
             "Строки — параметры: высоты, углы, площади и остальные величины.",
-            "Под шапкой строка «Структурные обозначения ступеней»: в ячейке ступени собирается обозначение из основы, префикса, номера цилиндра и стороны.",
+            "Под шапкой строка «Структурные обозначения ступеней»: в ячейке ступени собирается обозначение из основы, префикса, номера цилиндра и стороны. Для ВД номер цилиндра недоступен; для СД и НД с префиксом «Ц» можно выбрать 1 или 2.",
             "Колонки — ступени и камеры КУ.",
             "Жёлтая ячейка ещё не сохранена, зелёная уже записана с комментарием.",
         ],
@@ -127,10 +151,11 @@ APP_TOUR = [
 TABLE_TOUR = [
     {
         "title": "Режимы таблицы",
-        "lead": "Две кнопки слева переключают просмотр и правку.",
+        "lead": "Ползунок слева переключает просмотр и правку: глаз слева, карандаш справа.",
         "points": [
             "Глаз — просмотр. Клик выделяет строку и столбец и показывает историю, число не меняется.",
             "Карандаш — редактирование. Значение вводится прямо в ячейке.",
+            "Синий ползунок и подсветка значка показывают, какой режим включён.",
             "При открытии таблицы всегда включён просмотр, чтобы случайно не затереть число.",
         ],
         "target": "guide-table-mode",
@@ -255,6 +280,7 @@ class MainWindow(QMainWindow):
         self.chrome.journal_requested.connect(self._show_journal)
         self.chrome.guide_requested.connect(self._offer_guide)
         self.chrome.notes_requested.connect(self._show_notes)
+        self.chrome.support_requested.connect(self._open_support_mail)
         self.chrome.undo_requested.connect(lambda: self._run_history("undo", from_button=True))
         self.chrome.redo_requested.connect(lambda: self._run_history("redo", from_button=True))
         self.chrome.save_project_requested.connect(self._save_project)
@@ -269,12 +295,8 @@ class MainWindow(QMainWindow):
         wrap = QVBoxLayout(workspace_wrap)
         wrap.setContentsMargins(14, 10, 14, 14)
         wrap.setSpacing(8)
-        self.message_label = QLabel()
-        self.message_label.setProperty("role", "ok")
-        self.message_label.hide()
-        self.error_label = QLabel()
-        self.error_label.setProperty("role", "warn")
-        self.error_label.hide()
+        self.message_label = StatusBanner("ok")
+        self.error_label = StatusBanner("warn")
         wrap.addWidget(self.error_label)
         wrap.addWidget(self.message_label)
         tab_host = QWidget()
@@ -355,8 +377,6 @@ class MainWindow(QMainWindow):
         self.report_page.note_add_requested.connect(self._add_report_note)
         self.report_page.note_delete_requested.connect(self._delete_report_note)
         self.report_page.layout_changed.connect(self._autosave_report_layout)
-        self.report_page.save_named_report_requested.connect(self._save_named_report)
-        self.report_page.open_saved_report_requested.connect(self._open_saved_report)
 
     def _set_busy(self, busy: bool, *, refresh: bool = True) -> None:
         was = self.busy
@@ -369,13 +389,13 @@ class MainWindow(QMainWindow):
             self._refresh_pages()
 
     def _info(self, text: str) -> None:
+        self.error_label.dismiss()
         self.message_label.setText(text)
         self.message_label.setVisible(bool(text))
-        self.error_label.hide()
-        self.error_label.clear()
 
     def _fail(self, exc: Exception) -> None:
         message = str(exc)
+        self.message_label.dismiss()
         self.error_label.setText(message)
         self.error_label.setVisible(bool(message))
         if isinstance(exc, ApiError) and exc.status == 409:
@@ -406,7 +426,7 @@ class MainWindow(QMainWindow):
         has_book = self.workbook is not None
         self.tab_strip.set_enabled(has_book, bool(self.triangles))
         self.tab_strip.set_current(self.tab)
-        index = {"object": 0, "table": 1, "triangles": 2, "report": 3}[self.tab]
+        index = _TAB_INDEX[self.tab]
         self.stack.setCurrentIndex(index)
         self.object_page.set_objects(self.objects, self.selected_id)
         self.object_page.set_busy(self.busy, self.can_write, has_book)
@@ -423,8 +443,6 @@ class MainWindow(QMainWindow):
             can_write=self.can_write,
             busy=self.busy,
         )
-        if not has_book:
-            self.report_page.set_saved_reports([])
         report_sheet = self.report_page.current_sheet_id() if self.tab == "report" else None
         self.report_page.set_sheets(self.sheets, report_sheet or (self.workbook or {}).get("id"))
         if self.tab == "report" and self.workbook and self.catalog:
@@ -461,6 +479,7 @@ class MainWindow(QMainWindow):
         self.chrome.set_history_actions(can_undo, can_redo, undo_tip, redo_tip)
 
     def _push_command(self, entry: dict, *, coalesce_draft: bool = False) -> None:
+        entry.setdefault("tab", "report" if entry.get("kind") == "notes" else "table")
         if (
             coalesce_draft
             and self.undo_stack
@@ -501,28 +520,48 @@ class MainWindow(QMainWindow):
         else:
             self.unsaved = self.client.unsaved(sheet_id)
 
+    def _change_extra(self, cell: dict, log: list, parameter_key: str, column_key: str) -> dict:
+        change_id = cell.get("last_change_id")
+        last = next((item for item in reversed(log) if item.get("id") == change_id), None)
+        if last is None:
+            last = log[-1] if log else None
+        if not change_id and last:
+            change_id = last.get("id")
+        if not change_id:
+            return {"changeIds": [], "changes": []}
+        return {
+            "changeIds": [change_id],
+            "changes": [
+                {
+                    "id": change_id,
+                    "parameter_key": parameter_key,
+                    "column_key": column_key,
+                    "author": last.get("author") if last else None,
+                    "old_value": last.get("old_value") if last else None,
+                    "new_value": last.get("new_value") if last else None,
+                    "comment": last.get("comment") if last else "",
+                }
+            ],
+        }
+
     def _restore_snap(self, sheet_id: str, target: dict, other: dict | None, entry: dict, direction: str) -> dict:
         other = other or {"cells": []}
         after = entry.get("after") or {}
-        return self.client.restore_session(
-            sheet_id,
-            {
-                "cells": target.get("cells") or [],
-                "extra_columns": target.get("extra_columns"),
-                "column_overrides": target.get("column_overrides"),
-                "deleted_columns": target.get("deleted_columns"),
-                "extra_parameters": target.get("extra_parameters"),
-                "parameter_overrides": target.get("parameter_overrides"),
-                "deleted_parameters": target.get("deleted_parameters"),
-                "report_notes": target.get("report_notes"),
-                "remove_change_ids": after.get("changeIds") if direction == "undo" else [],
-                "add_changes": after.get("changes") if direction == "redo" else [],
-                "clear_keys": [
-                    {"parameter_key": item["parameter_key"], "column_key": item["column_key"]}
-                    for item in clear_keys(other.get("cells") or [], target.get("cells") or [])
-                ],
-            },
-        )
+        target_cells = target.get("cells") or []
+        other_cells = other.get("cells") or []
+        body = {
+            "cells": changed_cells(other_cells, target_cells),
+            "remove_change_ids": after.get("changeIds") if direction == "undo" else [],
+            "add_changes": after.get("changes") if direction == "redo" else [],
+            "clear_keys": [
+                {"parameter_key": item["parameter_key"], "column_key": item["column_key"]}
+                for item in clear_keys(other_cells, target_cells)
+            ],
+        }
+        for key in _SNAP_META_KEYS:
+            if key in target and target.get(key) != other.get(key):
+                body[key] = target.get(key)
+        return self.client.restore_session(sheet_id, body)
 
     def _root_id(self) -> str | None:
         if not self.workbook:
@@ -786,13 +825,15 @@ class MainWindow(QMainWindow):
         from desktop.ui.dialogs import choose_issued_kind
         from src.issued_kinds import issued_kind_for_report_type, issued_kind_label
 
-        kind = issued_kind_for_report_type(self.report_page.current_type())
-        if not kind:
-            kind = choose_issued_kind(
-                self,
-                "Выдать версию",
-                "Зафиксировать текущую основную таблицу как выданный лист? Подсветка в основной таблице сбросится, история в ячейках сохранится.",
-            )
+        kind = choose_issued_kind(
+            self,
+            "Выдать версию",
+            "Вы уверены, что хотите выдать версию?\n\n"
+            "После выдачи нельзя будет выгрузить в Word и PDF таблицу с выбранными сейчас строками и столбцами. "
+            "Если документ ещё нужен, сначала выполните экспорт.",
+            default_kind=issued_kind_for_report_type(self.report_page.current_type()),
+            yes_no=True,
+        )
         if not kind:
             return
         previous = self.workbook
@@ -1074,7 +1115,6 @@ class MainWindow(QMainWindow):
                 notes=self.workbook.get("report_notes") or [],
                 layout=self.workbook.get("report_layout"),
             )
-            self._refresh_saved_reports(self.workbook.get("id"))
 
     def _load_report_sheet(self, sheet_id: str, _type: str) -> None:
         try:
@@ -1090,22 +1130,8 @@ class MainWindow(QMainWindow):
             if self.workbook and self.workbook.get("id") == sheet_id:
                 self.workbook["report_notes"] = book.get("report_notes") or []
                 self.workbook["report_layout"] = book.get("report_layout") or {}
-            self._refresh_saved_reports(sheet_id)
         except Exception as exc:
             self._fail(exc)
-
-    def _refresh_saved_reports(self, sheet_id: str | None = None) -> None:
-        root = self._root_id() or sheet_id
-        if not root:
-            self.report_page.set_saved_reports([])
-            return
-        try:
-            reports = self.client.saved_reports(root)
-        except Exception as exc:
-            self._fail(exc)
-            return
-        selected = self.report_page.current_saved_report_id()
-        self.report_page.set_saved_reports(reports, selected)
 
     def _autosave_report_layout(self, sheet_id: str, payload: dict) -> None:
         try:
@@ -1117,92 +1143,6 @@ class MainWindow(QMainWindow):
             )
             if self.workbook and self.workbook.get("id") == sheet_id:
                 self.workbook["report_layout"] = layout
-            report_id = self.report_page.current_saved_report_id()
-            if report_id:
-                self.client.update_saved_report(
-                    self._root_id() or sheet_id,
-                    report_id,
-                    {
-                        "report_type": payload.get("report_type") or "custom",
-                        "parameter_keys": payload.get("parameter_keys") or [],
-                        "column_keys": payload.get("column_keys") or [],
-                        "notes": payload.get("notes") or self.report_page._notes,
-                    },
-                )
-                self._refresh_saved_reports(sheet_id)
-        except Exception as exc:
-            self._fail(exc)
-
-    def _save_named_report(self, sheet_id: str, name: str, payload: dict) -> None:
-        root = self._root_id() or sheet_id
-        try:
-            created = self.client.create_saved_report(
-                root,
-                {
-                    "name": name,
-                    "sheet_id": sheet_id,
-                    "report_type": payload.get("report_type") or "custom",
-                    "parameter_keys": payload.get("parameter_keys") or [],
-                    "column_keys": payload.get("column_keys") or [],
-                    "notes": payload.get("notes") or [],
-                },
-            )
-            reports = self.client.saved_reports(root)
-            self.report_page.set_saved_reports(reports, created.get("id"))
-        except Exception as exc:
-            self._fail(exc)
-
-    def _open_saved_report(self, report_id: str) -> None:
-        root = self._root_id()
-        if not root:
-            return
-        try:
-            reports = self.client.saved_reports(root)
-            report = next((item for item in reports if item.get("id") == report_id), None)
-            if report is None:
-                raise RuntimeError("Сохранённый отчёт не найден")
-            sheet_id = str(report.get("sheet_id") or "")
-            book = self.client.workbook(sheet_id)
-            catalog = self.client.catalog(sheet_id)
-            snapshot_notes = [item for item in (report.get("notes") or []) if isinstance(item, dict)]
-            notes = (
-                self.client.replace_report_notes(sheet_id, snapshot_notes)
-                if snapshot_notes
-                else book.get("report_notes") or []
-            )
-            layout = self.client.save_report_layout(
-                sheet_id,
-                report.get("report_type") or "custom",
-                report.get("parameter_keys") or [],
-                report.get("column_keys") or [],
-            )
-            if self.workbook and self.workbook.get("id") == sheet_id:
-                self.workbook["report_notes"] = notes
-                self.workbook["report_layout"] = layout
-            self.report_page.set_sheets(self.sheets, sheet_id)
-            self.report_page.set_table_data(
-                catalog,
-                book.get("cells") or [],
-                sheet_id=sheet_id,
-                notes=notes,
-                layout=layout,
-            )
-            self.report_page.apply_named_report({**report, "notes": notes})
-            self.report_page.set_saved_reports(reports, report_id)
-        except Exception as exc:
-            self._fail(exc)
-
-    def _sync_active_saved_report_notes(self, notes: list) -> None:
-        report_id = self.report_page.current_saved_report_id()
-        sheet_id = self.report_page.current_sheet_id()
-        if not report_id or not sheet_id:
-            return
-        try:
-            self.client.update_saved_report(
-                self._root_id() or sheet_id,
-                report_id,
-                {"notes": notes},
-            )
         except Exception as exc:
             self._fail(exc)
 
@@ -1210,7 +1150,6 @@ class MainWindow(QMainWindow):
         if self.workbook and self.workbook.get("id") == sheet_id:
             self.workbook["report_notes"] = notes
         self.report_page.set_notes(notes)
-        self._sync_active_saved_report_notes(notes)
 
     def _add_report_note(self, sheet_id: str, parameter_key: str, column_key: str, text: str) -> None:
         before = list((self.workbook or {}).get("report_notes") or []) if (self.workbook or {}).get("id") == sheet_id else None
@@ -1334,23 +1273,7 @@ class MainWindow(QMainWindow):
             next_book = workbook_with_cell(previous, cell)
             log = self.client.history(self.workbook["id"], parameter_key, column_key)
             self.table_page.set_history(log)
-            last = log[0] if log else None
-            extra = {
-                "changeIds": [cell["last_change_id"]] if cell.get("last_change_id") else ([last["id"]] if last else []),
-                "changes": [
-                    {
-                        "id": last["id"],
-                        "parameter_key": parameter_key,
-                        "column_key": column_key,
-                        "author": last.get("author"),
-                        "old_value": last.get("old_value"),
-                        "new_value": last.get("new_value"),
-                        "comment": last.get("comment"),
-                    }
-                ]
-                if last
-                else [],
-            }
+            extra = self._change_extra(cell, log, parameter_key, column_key)
             self._record(previous, previous_catalog, "Сохранение значения", "confirm", {"parameterKey": parameter_key, "columnKey": column_key}, next_book, extra, cell=cell)
         except Exception as exc:
             self._handle(exc)
@@ -1567,33 +1490,73 @@ class MainWindow(QMainWindow):
             self.redo_stack.append(entry)
         self._refresh_history_actions()
 
+    def _history_tab(self, entry: dict) -> str:
+        tab = entry.get("tab")
+        if tab in _TAB_INDEX:
+            return tab
+        return "report" if entry.get("kind") == "notes" else "table"
+
+    def _history_cell(self, entry: dict) -> dict | None:
+        parameter_key = entry.get("parameterKey")
+        column_key = entry.get("columnKey")
+        if not parameter_key or not column_key:
+            return None
+        for cell in (self.workbook or {}).get("cells") or []:
+            if cell.get("parameter_key") == parameter_key and cell.get("column_key") == column_key:
+                return cell
+        return {"parameter_key": parameter_key, "column_key": column_key, "status": "empty"}
+
+    def _show_history_tab(self, tab: str) -> None:
+        self.tab = tab
+        self.tab_strip.set_current(tab)
+        self.stack.setCurrentIndex(_TAB_INDEX[tab])
+
+    def _reveal_after_history(self, entry: dict, *, light: bool, reloaded: bool) -> None:
+        tab = self._history_tab(entry)
+        if light:
+            cell = self._history_cell(entry)
+            if cell is not None:
+                self.table_page.workbook = self.workbook
+                self.table_page.apply_cell(cell, self.unsaved)
+            self._show_history_tab("table")
+            self._refresh_history_actions()
+        elif not reloaded:
+            self.tab = tab
+            self._refresh_pages()
+        elif tab != self.tab:
+            self._show_history_tab(tab)
+            self._refresh_history_actions()
+        if tab == "table":
+            self.table_page.reveal_cell(entry.get("parameterKey"), entry.get("columnKey"))
+
     def _apply_history(self, entry: dict, direction: str) -> None:
+        light = False
+        reloaded = False
         try:
             kind = entry.get("kind") or "session"
-            if kind in {"rename_sheet", "primary_sheet", "highlight", "sheet_issued", "copy_sheet", "issue_version", "import_excel", "multi_restore", "notes"}:
+            if kind in _COMMAND_HISTORY_KINDS:
                 self._apply_command(entry, direction)
+                reloaded = kind != "notes"
             else:
                 sheet_id = entry.get("sheetId") or (self.workbook or {}).get("id")
                 if not sheet_id:
                     raise RuntimeError("Нет открытой сводки")
-                self._open_sheet_quiet(sheet_id)
                 target = entry["before"] if direction == "undo" else entry["after"]
                 other = entry["after"] if direction == "undo" else entry["before"]
+                shown_id = (self.table_page.workbook or {}).get("id")
+                light = kind in _CELL_HISTORY_KINDS and shown_id == sheet_id
                 next_book = self._restore_snap(sheet_id, target, other, entry, direction)
                 self.workbook = next_book
-                self.catalog = self.client.catalog(next_book["id"])
-                self.unsaved = self.client.unsaved(next_book["id"])
+                if light:
+                    self.unsaved = [cell for cell in next_book.get("cells") or [] if cell.get("status") == "draft"]
+                else:
+                    self.catalog = self.client.catalog(next_book["id"])
+                    self.unsaved = self.client.unsaved(next_book["id"])
         except Exception as exc:
             self._put_history_back(entry, direction)
             self._handle(exc)
             return
-        self._refresh_pages()
-        selected = self.table_page.current_cell()
-        if selected and self.workbook:
-            try:
-                self.table_page.set_history(self.client.history(self.workbook["id"], *selected))
-            except Exception:
-                pass
+        self._reveal_after_history(entry, light=light, reloaded=reloaded)
 
     def _apply_command(self, entry: dict, direction: str) -> None:
         kind = entry["kind"]
@@ -1694,10 +1657,6 @@ class MainWindow(QMainWindow):
             if not self._remind_drafts():
                 self.tab_strip.set_current(self.tab)
                 return
-        if next_tab == "report":
-            sheet_id = self.report_page.current_sheet_id() or (self.workbook or {}).get("id")
-            if sheet_id:
-                self._refresh_saved_reports(sheet_id)
         self.tab = next_tab
         self._refresh_pages()
 
@@ -1859,23 +1818,7 @@ class MainWindow(QMainWindow):
             )
             next_book = workbook_with_cell(previous, cell)
             log = self.client.history(self.workbook["id"], parameter_key, column_key)
-            last = log[0] if log else None
-            extra = {
-                "changeIds": [cell["last_change_id"]] if cell.get("last_change_id") else ([last["id"]] if last else []),
-                "changes": [
-                    {
-                        "id": last["id"],
-                        "parameter_key": parameter_key,
-                        "column_key": column_key,
-                        "author": last.get("author"),
-                        "old_value": last.get("old_value"),
-                        "new_value": last.get("new_value"),
-                        "comment": last.get("comment"),
-                    }
-                ]
-                if last
-                else [],
-            }
+            extra = self._change_extra(cell, log, parameter_key, column_key)
             self._record(
                 previous,
                 previous_catalog,
@@ -2003,6 +1946,15 @@ class MainWindow(QMainWindow):
             self.chrome.set_notes_count(sum(1 for item in self.notes if not item.get("read")))
         except Exception:
             pass
+
+    def _open_support_mail(self) -> None:
+        from desktop.outlook import OutlookUnavailableError, compose_support_mail
+        from src.app_info import OUTLOOK_SUPPORT_ERROR_TITLE
+
+        try:
+            compose_support_mail()
+        except OutlookUnavailableError as exc:
+            QMessageBox.warning(self, OUTLOOK_SUPPORT_ERROR_TITLE, str(exc))
 
     def _show_notification_settings(self) -> None:
         try:

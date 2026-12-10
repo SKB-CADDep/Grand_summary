@@ -58,7 +58,30 @@ HIDDEN = [
     "desktop.ui.report_page",
     "desktop.ui.dialogs",
     "desktop.ui.style",
+    "desktop.outlook",
+    "win32com",
+    "win32com.client",
+    "pythoncom",
 ]
+
+
+# Пул: (имя для import, спецификация pip). Как в Balance+ / прочности:
+# недостающие пакеты ставятся сами перед сборкой exe.
+_BUILD_IMPORTS: tuple[tuple[str, str], ...] = (
+    ("fastapi", "fastapi>=0.110.0"),
+    ("uvicorn", "uvicorn[standard]>=0.27.0"),
+    ("pydantic", "pydantic>=2.0.0"),
+    ("sqlalchemy", "sqlalchemy>=2.0.0"),
+    ("docx", "python-docx>=1.1.0"),
+    ("reportlab", "reportlab>=4.0.0"),
+    ("openpyxl", "openpyxl>=3.1.0"),
+    ("httpx", "httpx>=0.27.0"),
+    ("multipart", "python-multipart>=0.0.9"),
+    ("starlette", "fastapi>=0.110.0"),
+    ("PyQt6", "PyQt6>=6.6"),
+    ("win32com", "pywin32>=306"),
+    ("PyInstaller", "pyinstaller>=6.0"),
+)
 
 
 def run(cmd: list[str], cwd: Path | None = None) -> None:
@@ -68,11 +91,29 @@ def run(cmd: list[str], cwd: Path | None = None) -> None:
         sys.exit(result.returncode)
 
 
-def ensure_pyinstaller() -> None:
-    try:
-        import PyInstaller  # noqa: F401
-    except ImportError:
-        run([sys.executable, "-m", "pip", "install", "pyinstaller"])
+def _ensure_build_deps() -> bool:
+    missing: list[str] = []
+    for module_name, spec in _BUILD_IMPORTS:
+        try:
+            __import__(module_name)
+        except ImportError:
+            missing.append(spec)
+    if not missing:
+        return True
+    print("[compile] не хватает пакетов для сборки, устанавливаю:")
+    print("[compile]   " + " ".join(missing))
+    result = subprocess.run([sys.executable, "-m", "pip", "install", *missing], cwd=str(PROJECT))
+    if result.returncode != 0:
+        print("[compile] не удалось установить пакеты для сборки")
+        return False
+    return True
+
+
+def _verify_exe(path: Path) -> None:
+    if not path.is_file():
+        raise SystemExit(f"Нет {path}")
+    if path.read_bytes()[:2] != b"MZ":
+        raise SystemExit(f"Файл не похож на Windows exe: {path}")
 
 
 def main() -> None:
@@ -82,7 +123,8 @@ def main() -> None:
     from src.bootstrap import ensure_python_packages
 
     ensure_python_packages()
-    ensure_pyinstaller()
+    if not _ensure_build_deps():
+        sys.exit(1)
     for folder in (DIST, BUILD):
         if folder.exists():
             shutil.rmtree(folder, ignore_errors=True)
@@ -165,8 +207,7 @@ def main() -> None:
     run(cmd)
 
     exe = app_output / f"{NAME}.exe"
-    if not exe.is_file():
-        raise SystemExit(f"Нет {exe}")
+    _verify_exe(exe)
     release_bundle = DIST / "releases" / APP_VERSION
     release_bundle.mkdir(parents=True, exist_ok=True)
     shutil.copy2(exe, release_bundle / exe.name)
@@ -191,8 +232,7 @@ def main() -> None:
     ]
     run(launcher_cmd)
     launcher = DIST / LAUNCHER_EXE_NAME
-    if not launcher.is_file():
-        raise SystemExit(f"Нет {launcher}")
+    _verify_exe(launcher)
     write_manifest(DIST, APP_VERSION)
     print(f"[compile] лаунчер: {launcher}")
     print(f"[compile] релиз {APP_VERSION}: {release_bundle / exe.name}")

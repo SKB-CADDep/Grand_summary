@@ -113,6 +113,7 @@ class FrozenSheetTable(QTableWidget):
         self.frozen.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         frozen_header.setSectionsClickable(False)
         frozen_header.setHighlightSections(False)
+        frozen_header.setStretchLastSection(False)
         self.frozen.cellClicked.connect(self.frozen_cell_clicked.emit)
         self.frozen.customContextMenuRequested.connect(self._frozen_menu)
         self.viewport().stackUnder(self.frozen)
@@ -120,6 +121,7 @@ class FrozenSheetTable(QTableWidget):
         self._syncing_scroll = False
         self._syncing_width = False
         self.horizontalHeader().sectionResized.connect(self._sync_column_width)
+        frozen_header.sectionResized.connect(self._sync_frozen_column_width)
         self.verticalHeader().sectionResized.connect(self._sync_row_height)
         self.verticalScrollBar().valueChanged.connect(self._scroll_frozen)
         self.frozen.verticalScrollBar().valueChanged.connect(self._scroll_main)
@@ -139,6 +141,14 @@ class FrozenSheetTable(QTableWidget):
             return
         self._syncing_width = True
         self.frozen.setColumnWidth(index, new)
+        self._syncing_width = False
+        self._update_frozen_geometry()
+
+    def _sync_frozen_column_width(self, index: int, _old: int, new: int) -> None:
+        if self._syncing_width or index >= FROZEN_COLUMNS or index >= self.columnCount():
+            return
+        self._syncing_width = True
+        self.setColumnWidth(index, new)
         self._syncing_width = False
         self._update_frozen_geometry()
 
@@ -255,6 +265,25 @@ class FrozenSheetTable(QTableWidget):
         self._lock_header_scrollbars()
         self._sync_header_offset(self.horizontalScrollBar().value())
         self._update_frozen_geometry()
+
+    def frozen_width(self) -> int:
+        count = min(FROZEN_COLUMNS, self.columnCount())
+        return sum(self.columnWidth(index) for index in range(count))
+
+    def reveal_cell(self, row: int, column: int) -> None:
+        item = self.item(row, column)
+        if item is not None:
+            self.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
+        if column < FROZEN_COLUMNS:
+            return
+        frozen = self.frozen_width()
+        open_width = max(1, self.viewport().width() - frozen)
+        cell_width = self.columnWidth(column)
+        content_x = self.columnViewportPosition(column) + self.horizontalScrollBar().value()
+        offset = frozen + max(0, (open_width - cell_width) // 2)
+        bar = self.horizontalScrollBar()
+        bar.setValue(max(bar.minimum(), min(content_x - offset, bar.maximum())))
+        self._sync_header_offset(bar.value())
 
     def paint_frozen_item(self, row: int, column: int, item: QTableWidgetItem | None) -> None:
         if column >= FROZEN_COLUMNS or not item:

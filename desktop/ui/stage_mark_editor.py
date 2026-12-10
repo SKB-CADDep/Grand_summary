@@ -64,7 +64,7 @@ class StageMarkEditor(QWidget):
         text = self.value()
         self.button.setText(text or "—")
         self.button.setToolTip(
-            "Сначала основа ВД/СД/НД, затем префикс Ч/Ц, номер цилиндра и сторона"
+            "Сначала основа ВД/СД/НД, затем префикс Ч/Ц; номер цилиндра 1 или 2 только для СД/НД с «Ц»"
             if self._writable
             else text
         )
@@ -111,7 +111,7 @@ class StageMarkEditor(QWidget):
 
     def _digit_choices(self) -> list[tuple[str, str]]:
         options = [("", "без номера")]
-        for item in ("1", "2", "3"):
+        for item in ("1", "2"):
             if item in self._taken:
                 continue
             options.append((item, item))

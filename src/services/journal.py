@@ -138,7 +138,7 @@ def recent_object_summary(session: Session, object_id: str, limit: int = 3) -> s
         lines.append(f"{stamp}: {text}" if stamp else text)
         if len(lines) >= limit:
             break
-    return "; ".join(lines)
+    return "\n".join(lines)
 
 
 def _object_name(obj: ObjectItem | None) -> str:

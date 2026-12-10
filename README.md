@@ -4,27 +4,54 @@
 
 ## Окружение
 
-Одна команда ставит все пакеты в текущий Python:
+Windows x64, Python **3.12+** 64-bit. Виртуальное окружение — `.venv` в корне проекта.
+
+После `git clone` / `git pull` пакеты в текущий интерпретатор:
 
 ```powershell
+py -3 -m pip install -U pip
 py -3 -m pip install -r requirements.txt
 ```
 
+Список пакетов — `requirements.txt` (FastAPI, Uvicorn, Pydantic, SQLAlchemy, python-docx, ReportLab, openpyxl, pytest, httpx, python-multipart, PyQt6, pywin32 на Windows). То же проверяет `CORE_MODULES` в `src/bootstrap.py`: при запуске из исходников недостающие пакеты ставятся сами.
+
+С `GRAND_SUMMARY_SKIP_BOOTSTRAP=1` автоустановка пропускается.
+
 ## Сборка exe
+
+Как в Balance+: одна команда из **корня** проекта (venv активировать не обязательно). Скрипт сам поставит пакеты из `requirements.txt` и **PyInstaller**, если их нет.
 
 ```powershell
 py -3 compile.py
 ```
 
-Готовый файл: `dist\GrandSummary\GrandSummary.exe`. Рядом появится папка `data` с базой после первого запуска. Папку `dist\GrandSummary` можно копировать целиком.
+Если venv уже есть:
+
+```powershell
+.\.venv\Scripts\python.exe compile.py
+```
+
+Двойной щелчок в проводнике: `compile.bat` (в конце ждёт клавишу). На шару обновлений само не копирует.
+
+Итог в `dist/`:
+
+```text
+dist/
+├─ GrandSummary.exe              ← лаунчер
+├─ manifest.json
+└─ releases/<APP_VERSION>/
+   └─ GrandSummary.exe           ← приложение
+```
+
+Версия — `APP_VERSION` в `src/app_info.py`. Папка `data` с базой появляется при первом запуске рядом с рабочей копией. Каталог `dist` можно копировать целиком.
 
 ## PyCharm на новом компьютере
 
 1. Откройте папку проекта.
-2. Settings → Python Interpreter → Add Interpreter → Virtualenv: расположение `.venv` в корне проекта, базовый Python 3.12.
+2. Settings → Python Interpreter → Add Interpreter → Virtualenv: расположение `.venv` в корне проекта, базовый Python 3.12+.
 3. Запустите конфигурацию **«Гранд сводка»** (зелёный треугольник).
 
-При первом запуске программа сама ставит пакеты из `requirements.txt` в выбранный интерпретатор. Повторные запуски это пропускают. Вручную то же самое: `py -3 -m pip install -r requirements.txt`.
+При первом запуске программа сама ставит пакеты из `requirements.txt` в выбранный интерпретатор. Повторные запуски это пропускают, пока список пакетов не изменится.
 
 Конфигурации в репозитории:
 
@@ -40,7 +67,7 @@ py -3 compile.py
 py -3 run_desktop.py
 ```
 
-Зависимости ставятся сами при запуске. Вручную:
+Зависимости ставятся сами при запуске (`src/bootstrap.py`). Вручную:
 
 ```powershell
 py -3 -m pip install -r requirements.txt

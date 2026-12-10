@@ -4,7 +4,7 @@ import re
 from html import escape
 
 from PyQt6.QtCore import QEvent, QTimer, QUrl, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPalette, QShortcut
+from PyQt6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPalette, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSplitter,
+    QStyle,
     QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
@@ -30,7 +31,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from desktop.ui.icons import eye_icon, issued_kind_icon, pencil_icon
+from desktop.ui.icons import issued_kind_icon
+from desktop.ui.mode_switch import ModeSwitch
 from src.issued_kinds import CHOICES, issued_kind_label, normalize_issued_kind
 from desktop.ui.sheet_table import FROZEN_COLUMNS, FrozenSheetTable
 from desktop.ui.stage_mark_editor import StageMarkEditor
@@ -137,16 +139,67 @@ def _option_editor(parent: QWidget, options: list) -> QComboBox:
     return combo
 
 
+def _index_fill(index) -> QColor:
+    brush = index.data(Qt.ItemDataRole.BackgroundRole)
+    if isinstance(brush, QBrush) and brush.style() != Qt.BrushStyle.NoBrush:
+        color = brush.color()
+        if color.isValid() and color.alpha() > 0:
+            return color
+    return QColor("#ffffff")
+
+
+def _paint_editor_fill(editor, index) -> None:
+    color = _index_fill(index)
+    css = f"background-color: {color.name()}; color: #263238; border: none;"
+    editor.setStyleSheet(css)
+    palette = editor.palette()
+    palette.setColor(QPalette.ColorRole.Base, color)
+    palette.setColor(QPalette.ColorRole.Text, QColor("#263238"))
+    editor.setPalette(palette)
+    if isinstance(editor, QComboBox) and editor.lineEdit() is not None:
+        editor.lineEdit().setStyleSheet(css)
+        editor.lineEdit().setPalette(palette)
+
+
 class CellDelegate(QStyledItemDelegate):
     def createEditor(self, parent, option, index):  # noqa: N802
         options = index.data(OPTIONS_ROLE) or []
         if options:
-            return _option_editor(parent, options)
-        editor = QLineEdit(parent)
-        editor.setFrame(False)
+            editor = _option_editor(parent, options)
+        else:
+            editor = QLineEdit(parent)
+            editor.setFrame(False)
+        _paint_editor_fill(editor, index)
         return editor
 
+    def paint(self, painter, option, index):  # noqa: N802
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        fill = _index_fill(index)
+        painter.save()
+        painter.fillRect(option.rect, fill)
+        painter.setPen(QColor("#d9e3f0"))
+        painter.drawRect(option.rect.adjusted(0, 0, -1, -1))
+        if selected:
+            painter.setPen(QPen(QColor("#1565c0"), 2))
+            painter.drawRect(option.rect.adjusted(1, 1, -2, -2))
+        fg = index.data(Qt.ItemDataRole.ForegroundRole)
+        if isinstance(fg, QBrush) and fg.style() != Qt.BrushStyle.NoBrush:
+            painter.setPen(fg.color())
+        else:
+            painter.setPen(QColor("#263238"))
+        font = index.data(Qt.ItemDataRole.FontRole)
+        if font is not None:
+            painter.setFont(font)
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        painter.drawText(
+            option.rect.adjusted(4, 1, -4, -1),
+            Qt.AlignmentFlag.AlignCenter,
+            str(text),
+        )
+        painter.restore()
+
     def setEditorData(self, editor, index):  # noqa: N802
+        _paint_editor_fill(editor, index)
         text = index.data(Qt.ItemDataRole.EditRole) or index.data(Qt.ItemDataRole.DisplayRole) or ""
         if isinstance(editor, QComboBox):
             pos = editor.findText(str(text))
@@ -409,26 +462,11 @@ class TablePage(QWidget):
         toolbar_wrap.setObjectName("guide-colors")
         toolbar = QHBoxLayout(toolbar_wrap)
         toolbar.setContentsMargins(0, 0, 0, 0)
-        self.view_btn = QPushButton()
-        self.edit_btn = QPushButton()
-        self.view_btn.setIcon(eye_icon())
-        self.edit_btn.setIcon(pencil_icon())
-        self.view_btn.setProperty("modeBtn", True)
-        self.edit_btn.setProperty("modeBtn", True)
-        self.view_btn.setToolTip("Режим просмотра")
-        self.edit_btn.setToolTip("Режим редактирования")
-        self.view_btn.setCheckable(True)
-        self.edit_btn.setCheckable(True)
-        self.view_btn.setChecked(True)
-        self.view_btn.clicked.connect(lambda: self.set_mode("view"))
-        self.edit_btn.clicked.connect(lambda: self.set_mode("edit"))
-        self.mode_box = QWidget()
-        self.mode_box.setObjectName("guide-table-mode")
-        mode_layout = QHBoxLayout(self.mode_box)
-        mode_layout.setContentsMargins(0, 0, 0, 0)
-        mode_layout.setSpacing(4)
-        mode_layout.addWidget(self.view_btn)
-        mode_layout.addWidget(self.edit_btn)
+        self.mode_switch = ModeSwitch()
+        self.mode_switch.mode_changed.connect(self.set_mode)
+        self.view_btn = self.mode_switch.view_btn
+        self.edit_btn = self.mode_switch.edit_btn
+        self.mode_box = self.mode_switch
         toolbar.addWidget(self.mode_box)
         self.mode_hint = QLabel()
         self.mode_hint.setProperty("role", "hint")
@@ -691,14 +729,8 @@ class TablePage(QWidget):
         self.table_mode = mode
         locked = self._view_only()
         self.edit_btn.setVisible(not locked)
-        self.view_btn.setChecked(mode == "view" or locked)
-        self.edit_btn.setChecked(mode == "edit" and not locked)
-        self.view_btn.setProperty("active", mode == "view")
-        self.edit_btn.setProperty("active", mode == "edit")
-        self.view_btn.style().unpolish(self.view_btn)
-        self.view_btn.style().polish(self.view_btn)
-        self.edit_btn.style().unpolish(self.edit_btn)
-        self.edit_btn.style().polish(self.edit_btn)
+        self.mode_switch.set_edit_enabled(self.can_write and not locked)
+        self.mode_switch.set_mode(mode, locked=locked)
         if mode != "edit":
             self.structure_edit = False
             self.structure_panel.hide()
@@ -738,6 +770,8 @@ class TablePage(QWidget):
         locked = self._view_only()
         self.edit_btn.setVisible(not locked)
         self.edit_btn.setEnabled(can_write and not locked)
+        self.mode_switch.set_edit_enabled(can_write and not locked)
+        self.mode_switch.set_mode(self.table_mode, locked=locked)
         if self.structure_edit and self.table_mode == "edit":
             self.structure_panel.show()
         else:
@@ -820,6 +854,8 @@ class TablePage(QWidget):
         return self._selected
 
     def _has_excel_highlight(self) -> bool:
+        if not self._show_change_highlight():
+            return False
         return any(cell.get("excel_highlight") for cell in self._cells.values())
 
     def _refresh_hints(self) -> None:
@@ -973,6 +1009,20 @@ class TablePage(QWidget):
         self._refresh_stage_mark_digits()
         self._refresh_hints()
 
+    def reveal_cell(self, parameter_key: str | None, column_key: str | None) -> None:
+        if not parameter_key or not column_key:
+            return
+        self._select_keys(str(parameter_key), str(column_key), emit=True)
+        parameters = self._shown_parameters
+        columns = (self.catalog or {}).get("columns") or []
+        row = next((index for index, item in enumerate(parameters) if item.get("key") == parameter_key), -1)
+        col = next((index for index, item in enumerate(columns) if item.get("key") == column_key), -1)
+        if row < 0 or col < 0:
+            return
+        visual = DATA_COLUMN + col
+        self.table.setCurrentCell(row, visual)
+        self.table.reveal_cell(row, visual)
+
     def _hide_row_numbers(self) -> None:
         for grid in (self.table, self.table.frozen):
             header = grid.verticalHeader()
@@ -1029,12 +1079,15 @@ class TablePage(QWidget):
         header_font = QFont(self.table.font())
         header_font.setBold(True)
         header_font.setPointSize(10)
-        width = QFontMetrics(header_font).horizontalAdvance("№") + 20
+        width = QFontMetrics(header_font).horizontalAdvance("№") + 10
         metrics = QFontMetrics(self.table.font())
         for row in range(self.table.rowCount()):
+            if self.table.columnSpan(row, 0) > 1:
+                continue
             item = self.table.item(row, 0)
-            if item is not None and item.text():
-                width = max(width, metrics.horizontalAdvance(item.text()) + 16)
+            text = item.text().strip() if item is not None else ""
+            if text.isdigit():
+                width = max(width, metrics.horizontalAdvance(text) + 10)
         return width
 
     def _designation_column_width(self) -> int:
@@ -1087,7 +1140,7 @@ class TablePage(QWidget):
             header = self.table.horizontalHeader()
             header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
             header.resizeSection(1, 80)
-            header.setMinimumSectionSize(48)
+            header.setMinimumSectionSize(18)
             self.table.verticalHeader().setDefaultSectionSize(22)
             self._hide_row_numbers()
             number = 0
@@ -1105,7 +1158,7 @@ class TablePage(QWidget):
                     label_item.setData(PARAM_ROLE, param.get("key"))
                     label_item.setData(KIND_ROLE, "param")
                     label_item.setBackground(row_bg)
-                    label_item.setTextAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                    label_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     self.table.setItem(row, 0, label_item)
                     self.table.setRowHeight(row, 32)
                 else:
